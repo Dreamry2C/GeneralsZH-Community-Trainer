@@ -101,8 +101,36 @@ namespace ZhCommunityTrainer
         [DllImport("user32.dll")]
         public static extern IntPtr SendMessage(IntPtr hWnd, int msg, int wParam, int lParam);
 
+        [StructLayout(LayoutKind.Sequential)]
+        public struct RECT
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
+
+        public const int WM_NCHITTEST = 0x0084;
         public const int WM_NCLBUTTONDOWN = 0x00A1;
+        public const int WM_SIZING = 0x0214;
+        public const int HTTRANSPARENT = -1;
         public const int HTCAPTION = 0x0002;
+        public const int HTLEFT = 10;
+        public const int HTRIGHT = 11;
+        public const int HTTOP = 12;
+        public const int HTTOPLEFT = 13;
+        public const int HTTOPRIGHT = 14;
+        public const int HTBOTTOM = 15;
+        public const int HTBOTTOMLEFT = 16;
+        public const int HTBOTTOMRIGHT = 17;
+        public const int WMSZ_LEFT = 1;
+        public const int WMSZ_RIGHT = 2;
+        public const int WMSZ_TOP = 3;
+        public const int WMSZ_TOPLEFT = 4;
+        public const int WMSZ_TOPRIGHT = 5;
+        public const int WMSZ_BOTTOM = 6;
+        public const int WMSZ_BOTTOMLEFT = 7;
+        public const int WMSZ_BOTTOMRIGHT = 8;
     }
 
     internal struct PatternToken
@@ -2492,6 +2520,24 @@ namespace ZhCommunityTrainer
 
     internal static class UiDraw
     {
+        public static bool PassThroughResizeHitTest(Control ctrl, ref Message m)
+        {
+            if (m.Msg != NativeMethods.WM_NCHITTEST) return false;
+            MainForm mf = ctrl.FindForm() as MainForm;
+            if (mf == null || mf.WindowState != FormWindowState.Normal) return false;
+            long lp = m.LParam.ToInt64();
+            int sx = unchecked((short)(lp & 0xFFFF));
+            int sy = unchecked((short)((lp >> 16) & 0xFFFF));
+            Point pt = mf.PointToClient(new Point(sx, sy));
+            const int grip = 6;
+            if (pt.X <= grip || pt.X >= mf.ClientSize.Width - grip || pt.Y <= grip || pt.Y >= mf.ClientSize.Height - grip)
+            {
+                m.Result = (IntPtr)NativeMethods.HTTRANSPARENT;
+                return true;
+            }
+            return false;
+        }
+
         public static GraphicsPath CreateRoundRect(Rectangle r, int radius)
         {
             GraphicsPath path = new GraphicsPath();
@@ -2570,6 +2616,8 @@ namespace ZhCommunityTrainer
         public Color[] CustomActiveBg;
         public Color[] CustomActiveFg;
         public Color[] CustomActiveBorder;
+        public int DesignWidth;
+        public int DesignHeight;
 
         private int _hoverIdx = -1;
 
@@ -2581,6 +2629,12 @@ namespace ZhCommunityTrainer
             BackColor = Color.Transparent;
             Cursor = Cursors.Hand;
             Font = new Font(UiText.UiFontName, 8.0f, FontStyle.Bold);
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (UiDraw.PassThroughResizeHitTest(this, ref m)) return;
+            base.WndProc(ref m);
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
@@ -2617,9 +2671,11 @@ namespace ZhCommunityTrainer
         private int HitTest(int x)
         {
             if (Items == null || Items.Length == 0 || Width <= 0) return -1;
+            int dw = DesignWidth > 0 ? DesignWidth : Width;
+            float ux = x * (dw / (float)Width);
             int pad = 2;
-            float segW = (Width - pad * 2) / (float)Items.Length;
-            int idx = (int)((x - pad) / segW);
+            float segW = (dw - pad * 2) / (float)Items.Length;
+            int idx = (int)((ux - pad) / segW);
             if (idx < 0 || idx >= Items.Length) return -1;
             return idx;
         }
@@ -2627,16 +2683,26 @@ namespace ZhCommunityTrainer
         protected override void OnPaint(PaintEventArgs e)
         {
             if (Palette == null || Items == null || Items.Length == 0) return;
+            int dw = DesignWidth > 0 ? DesignWidth : Width;
+            int dh = DesignHeight > 0 ? DesignHeight : Height;
+            float sxScale = dw > 0 ? Width / (float)dw : 1.0f;
+            float syScale = dh > 0 ? Height / (float)dh : 1.0f;
+
             Graphics g = e.Graphics;
+            GraphicsState gs = g.Save();
+            if (Math.Abs(sxScale - 1.0f) > 0.001f || Math.Abs(syScale - 1.0f) > 0.001f)
+            {
+                g.ScaleTransform(sxScale, syScale);
+            }
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
 
-            Rectangle outer = new Rectangle(0, 0, Width, Height);
+            Rectangle outer = new Rectangle(0, 0, dw, dh);
             UiDraw.FillRoundRect(g, Palette.SegBg, outer, 7);
             UiDraw.DrawRoundRect(g, Palette.Border, outer, 7, 1.0f);
 
             int pad = 2;
-            float segW = (Width - pad * 2) / (float)Items.Length;
+            float segW = (dw - pad * 2) / (float)Items.Length;
             StringFormat sf = new StringFormat();
             sf.Alignment = StringAlignment.Center;
             sf.LineAlignment = StringAlignment.Center;
@@ -2645,7 +2711,7 @@ namespace ZhCommunityTrainer
             {
                 int sx = pad + (int)Math.Round(i * segW);
                 int ex = pad + (int)Math.Round((i + 1) * segW);
-                Rectangle sr = new Rectangle(sx, pad, Math.Max(1, ex - sx), Height - pad * 2);
+                Rectangle sr = new Rectangle(sx, pad, Math.Max(1, ex - sx), dh - pad * 2);
 
                 bool selected = (i == SelectedIndex);
                 if (selected)
@@ -2675,6 +2741,7 @@ namespace ZhCommunityTrainer
                     g.DrawString(Items[i], Font, br, sr, sf);
                 }
             }
+            g.Restore(gs);
         }
     }
 
@@ -2683,6 +2750,8 @@ namespace ZhCommunityTrainer
         private bool _checked = true;
         private bool _hover;
         public ThemePalette Palette;
+        public int DesignWidth;
+        public int DesignHeight;
 
         public bool Checked
         {
@@ -2705,6 +2774,12 @@ namespace ZhCommunityTrainer
             BackColor = Color.Transparent;
             Cursor = Cursors.Hand;
             Font = new Font(UiText.UiFontName, 8.25f, FontStyle.Regular);
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (UiDraw.PassThroughResizeHitTest(this, ref m)) return;
+            base.WndProc(ref m);
         }
 
         protected override void OnMouseEnter(EventArgs e)
@@ -2732,12 +2807,22 @@ namespace ZhCommunityTrainer
         protected override void OnPaint(PaintEventArgs e)
         {
             if (Palette == null) return;
+            int dw = DesignWidth > 0 ? DesignWidth : Width;
+            int dh = DesignHeight > 0 ? DesignHeight : Height;
+            float sxScale = dw > 0 ? Width / (float)dw : 1.0f;
+            float syScale = dh > 0 ? Height / (float)dh : 1.0f;
+
             Graphics g = e.Graphics;
+            GraphicsState gs = g.Save();
+            if (Math.Abs(sxScale - 1.0f) > 0.001f || Math.Abs(syScale - 1.0f) > 0.001f)
+            {
+                g.ScaleTransform(sxScale, syScale);
+            }
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
 
             int boxSz = 15;
-            int by = (Height - boxSz) / 2;
+            int by = (dh - boxSz) / 2;
             Rectangle box = new Rectangle(0, by, boxSz, boxSz);
 
             if (_checked)
@@ -2767,8 +2852,9 @@ namespace ZhCommunityTrainer
                 StringFormat sf = new StringFormat();
                 sf.Alignment = StringAlignment.Near;
                 sf.LineAlignment = StringAlignment.Center;
-                g.DrawString(Text, Font, br, new RectangleF(boxSz + 6, 0, Width - boxSz - 6, Height), sf);
+                g.DrawString(Text, Font, br, new RectangleF(boxSz + 6, 0, dw - boxSz - 6, dh), sf);
             }
+            g.Restore(gs);
         }
     }
 
@@ -2776,6 +2862,8 @@ namespace ZhCommunityTrainer
     {
         public Action<Graphics, ThemePalette, Rectangle, bool, bool> PaintHandler;
         public ThemePalette Palette;
+        public int DesignWidth;
+        public int DesignHeight;
         private bool _hover;
         private bool _pressed;
 
@@ -2784,6 +2872,12 @@ namespace ZhCommunityTrainer
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
             BackColor = Color.Transparent;
             Cursor = Cursors.Hand;
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (UiDraw.PassThroughResizeHitTest(this, ref m)) return;
+            base.WndProc(ref m);
         }
 
         protected override void OnMouseEnter(EventArgs e)
@@ -2824,9 +2918,21 @@ namespace ZhCommunityTrainer
         protected override void OnPaint(PaintEventArgs e)
         {
             if (Palette == null || PaintHandler == null) return;
-            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            e.Graphics.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-            PaintHandler(e.Graphics, Palette, new Rectangle(0, 0, Width, Height), _hover, _pressed);
+            int dw = DesignWidth > 0 ? DesignWidth : Width;
+            int dh = DesignHeight > 0 ? DesignHeight : Height;
+            float sxScale = dw > 0 ? Width / (float)dw : 1.0f;
+            float syScale = dh > 0 ? Height / (float)dh : 1.0f;
+
+            Graphics g = e.Graphics;
+            GraphicsState gs = g.Save();
+            if (Math.Abs(sxScale - 1.0f) > 0.001f || Math.Abs(syScale - 1.0f) > 0.001f)
+            {
+                g.ScaleTransform(sxScale, syScale);
+            }
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            PaintHandler(g, Palette, new Rectangle(0, 0, dw, dh), _hover, _pressed);
+            g.Restore(gs);
         }
     }
 
@@ -2836,10 +2942,18 @@ namespace ZhCommunityTrainer
         public ThemePalette Palette;
         public int CornerRadius = 10;
         public bool UseCardShadowBg = true;
+        public int DesignWidth;
+        public int DesignHeight;
 
         public SurfaceBox()
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (UiDraw.PassThroughResizeHitTest(this, ref m)) return;
+            base.WndProc(ref m);
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -2849,17 +2963,45 @@ namespace ZhCommunityTrainer
                 base.OnPaint(e);
                 return;
             }
+            int dw = DesignWidth > 0 ? DesignWidth : Width;
+            int dh = DesignHeight > 0 ? DesignHeight : Height;
+            float sxScale = dw > 0 ? Width / (float)dw : 1.0f;
+            float syScale = dh > 0 ? Height / (float)dh : 1.0f;
+
             Graphics g = e.Graphics;
+            GraphicsState gs = g.Save();
+            if (Math.Abs(sxScale - 1.0f) > 0.001f || Math.Abs(syScale - 1.0f) > 0.001f)
+            {
+                g.ScaleTransform(sxScale, syScale);
+            }
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
 
-            Rectangle r = new Rectangle(0, 0, Width, Height);
+            Rectangle r = new Rectangle(0, 0, dw, dh);
             UiDraw.FillRoundRect(g, UseCardShadowBg ? Palette.Surface : Palette.Surface2, r, CornerRadius);
             if (PaintOverlay != null)
             {
                 PaintOverlay(g, Palette, r);
             }
             UiDraw.DrawRoundRect(g, UseCardShadowBg ? Palette.BorderStrong : Palette.Border, r, CornerRadius, 1.0f);
+            g.Restore(gs);
+        }
+    }
+
+    internal sealed class EdgePanel : Panel
+    {
+        public int DesignWidth;
+        public int DesignHeight;
+
+        public EdgePanel()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (UiDraw.PassThroughResizeHitTest(this, ref m)) return;
+            base.WndProc(ref m);
         }
     }
 
@@ -3234,7 +3376,7 @@ namespace ZhCommunityTrainer
         private ThemePalette _pal;
         private Icon _appIcon;
 
-        private Panel _titleBar;
+        private EdgePanel _titleBar;
         private SegmentedControl _segTheme;
         private SurfaceBox _statusCard;
 
@@ -3256,9 +3398,13 @@ namespace ZhCommunityTrainer
         private CustomCheck _chkSoundFeedback;
         private ActionControl _btnRestoreAll;
 
-        private Panel _bottomBar;
+        private EdgePanel _bottomBar;
         private string _footerMsg = UiText.DefaultFooterMsg;
         private bool _footerIsWarn;
+
+        private readonly Dictionary<Control, Rectangle> _baseBounds = new Dictionary<Control, Rectangle>();
+        private Size _baseClientSize;
+        private float _uiScale = 1.0f;
 
         private bool _attached;
         private bool _inMatch;
@@ -3356,13 +3502,23 @@ namespace ZhCommunityTrainer
         private void BuildUi()
         {
             // Top 3px accent stripe + custom titlebar (y=3..45)
-            _titleBar = new Panel();
+            _titleBar = new EdgePanel();
             _titleBar.Location = new Point(1, 3);
             _titleBar.Size = new Size(ClientSize.Width - 2, 42);
             _titleBar.MouseDown += BeginWindowDrag;
             _titleBar.Paint += delegate(object sender, PaintEventArgs e)
             {
+                int dw = _titleBar.DesignWidth > 0 ? _titleBar.DesignWidth : _titleBar.Width;
+                int dh = _titleBar.DesignHeight > 0 ? _titleBar.DesignHeight : _titleBar.Height;
+                float sxScale = dw > 0 ? _titleBar.Width / (float)dw : 1.0f;
+                float syScale = dh > 0 ? _titleBar.Height / (float)dh : 1.0f;
+
                 Graphics g = e.Graphics;
+                GraphicsState gs = g.Save();
+                if (Math.Abs(sxScale - 1.0f) > 0.001f || Math.Abs(syScale - 1.0f) > 0.001f)
+                {
+                    g.ScaleTransform(sxScale, syScale);
+                }
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
 
@@ -3396,8 +3552,9 @@ namespace ZhCommunityTrainer
 
                 using (Pen borderPen = new Pen(_pal.Border))
                 {
-                    g.DrawLine(borderPen, 0, _titleBar.Height - 1, _titleBar.Width, _titleBar.Height - 1);
+                    g.DrawLine(borderPen, 0, dh - 1, dw, dh - 1);
                 }
+                g.Restore(gs);
             };
             Controls.Add(_titleBar);
 
@@ -3848,16 +4005,26 @@ namespace ZhCommunityTrainer
             _cardBottomRight.Controls.Add(_btnRestoreAll);
 
             // Slim Bottom Status Bar (y=490, h=28)
-            _bottomBar = new Panel();
+            _bottomBar = new EdgePanel();
             _bottomBar.Location = new Point(1, 490);
             _bottomBar.Size = new Size(ClientSize.Width - 2, 27);
             _bottomBar.Paint += delegate(object sender, PaintEventArgs e)
             {
+                int dw = _bottomBar.DesignWidth > 0 ? _bottomBar.DesignWidth : _bottomBar.Width;
+                int dh = _bottomBar.DesignHeight > 0 ? _bottomBar.DesignHeight : _bottomBar.Height;
+                float sxScale = dw > 0 ? _bottomBar.Width / (float)dw : 1.0f;
+                float syScale = dh > 0 ? _bottomBar.Height / (float)dh : 1.0f;
+
                 Graphics g = e.Graphics;
+                GraphicsState gs = g.Save();
+                if (Math.Abs(sxScale - 1.0f) > 0.001f || Math.Abs(syScale - 1.0f) > 0.001f)
+                {
+                    g.ScaleTransform(sxScale, syScale);
+                }
                 g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
                 using (Pen pen = new Pen(_pal.Border))
                 {
-                    g.DrawLine(pen, 0, 0, _bottomBar.Width, 0);
+                    g.DrawLine(pen, 0, 0, dw, 0);
                 }
                 Color msgCol = _footerIsWarn ? _pal.AmberText : _pal.TextMuted;
                 using (SolidBrush br = new SolidBrush(msgCol))
@@ -3870,8 +4037,15 @@ namespace ZhCommunityTrainer
                 {
                     StringFormat sf = new StringFormat();
                     sf.Alignment = StringAlignment.Far;
-                    g.DrawString(rightText, _fSub, brR, _bottomBar.Width - 14, 6, sf);
+                    g.DrawString(rightText, _fSub, brR, dw - 14, 6, sf);
                 }
+                // Subtle bottom-right resize grip indicator
+                using (Pen gp = new Pen(_pal.BorderStrong, 1.1f))
+                {
+                    g.DrawLine(gp, dw - 8, dh - 2, dw - 2, dh - 8);
+                    g.DrawLine(gp, dw - 4, dh - 2, dw - 2, dh - 4);
+                }
+                g.Restore(gs);
             };
             Controls.Add(_bottomBar);
         }
@@ -4144,12 +4318,200 @@ namespace ZhCommunityTrainer
             }
         }
 
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            CaptureBaseLayout();
+        }
+
+        private void CaptureBaseLayout()
+        {
+            if (_baseClientSize.Width > 0) return;
+            _baseClientSize = ClientSize;
+            if (_baseClientSize.Width <= 0 || _baseClientSize.Height <= 0) return;
+            CaptureControlBoundsRecursive(this);
+            MinimumSize = new Size(
+                (int)Math.Round(_baseClientSize.Width * 0.72),
+                (int)Math.Round(_baseClientSize.Height * 0.72));
+            MaximumSize = new Size(
+                (int)Math.Round(_baseClientSize.Width * 2.2),
+                (int)Math.Round(_baseClientSize.Height * 2.2));
+        }
+
+        private void CaptureControlBoundsRecursive(Control parent)
+        {
+            foreach (Control c in parent.Controls)
+            {
+                _baseBounds[c] = c.Bounds;
+                EdgePanel ep = c as EdgePanel;
+                if (ep != null) { ep.DesignWidth = c.ClientSize.Width; ep.DesignHeight = c.ClientSize.Height; }
+                SurfaceBox sb = c as SurfaceBox;
+                if (sb != null) { sb.DesignWidth = c.ClientSize.Width; sb.DesignHeight = c.ClientSize.Height; }
+                ActionControl ac = c as ActionControl;
+                if (ac != null) { ac.DesignWidth = c.ClientSize.Width; ac.DesignHeight = c.ClientSize.Height; }
+                SegmentedControl sc = c as SegmentedControl;
+                if (sc != null) { sc.DesignWidth = c.ClientSize.Width; sc.DesignHeight = c.ClientSize.Height; }
+                CustomCheck cc = c as CustomCheck;
+                if (cc != null) { cc.DesignWidth = c.ClientSize.Width; cc.DesignHeight = c.ClientSize.Height; }
+                if (c.HasChildren) CaptureControlBoundsRecursive(c);
+            }
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            if (_baseClientSize.Width <= 0 || WindowState == FormWindowState.Minimized) return;
+            ApplyScaledLayout();
+        }
+
+        private void ApplyScaledLayout()
+        {
+            if (_baseClientSize.Width <= 0) return;
+            float s = ClientSize.Width / (float)_baseClientSize.Width;
+            if (Math.Abs(s - _uiScale) < 0.0005f && _titleBar.Width == ClientSize.Width - 2) return;
+            _uiScale = s;
+
+            SuspendLayout();
+            ApplyScaledBoundsRecursive(this, s);
+            Rectangle tbBase;
+            if (_baseBounds.TryGetValue(_titleBar, out tbBase))
+            {
+                _titleBar.Bounds = new Rectangle(
+                    1,
+                    Math.Max(1, (int)Math.Round(tbBase.Y * s)),
+                    Math.Max(10, ClientSize.Width - 2),
+                    Math.Max(10, (int)Math.Round(tbBase.Height * s)));
+            }
+            Rectangle bbBase;
+            if (_baseBounds.TryGetValue(_bottomBar, out bbBase))
+            {
+                int by = (int)Math.Round(bbBase.Y * s);
+                _bottomBar.Bounds = new Rectangle(
+                    1,
+                    by,
+                    Math.Max(10, ClientSize.Width - 2),
+                    Math.Max(10, ClientSize.Height - 1 - by));
+            }
+            ResumeLayout(false);
+            Invalidate(true);
+        }
+
+        private void ApplyScaledBoundsRecursive(Control parent, float scale)
+        {
+            foreach (Control c in parent.Controls)
+            {
+                Rectangle b;
+                if (_baseBounds.TryGetValue(c, out b))
+                {
+                    c.Bounds = new Rectangle(
+                        (int)Math.Round(b.X * scale),
+                        (int)Math.Round(b.Y * scale),
+                        Math.Max(4, (int)Math.Round(b.Width * scale)),
+                        Math.Max(4, (int)Math.Round(b.Height * scale)));
+                }
+                if (c.HasChildren) ApplyScaledBoundsRecursive(c, scale);
+            }
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == NativeMethods.WM_NCHITTEST && WindowState == FormWindowState.Normal)
+            {
+                long lp = m.LParam.ToInt64();
+                int sx = unchecked((short)(lp & 0xFFFF));
+                int sy = unchecked((short)((lp >> 16) & 0xFFFF));
+                Point pt = PointToClient(new Point(sx, sy));
+                const int grip = 6;
+                const int corner = 12;
+
+                bool leftEdge = pt.X <= grip;
+                bool rightEdge = pt.X >= ClientSize.Width - grip;
+                bool topEdge = pt.Y <= grip;
+                bool bottomEdge = pt.Y >= ClientSize.Height - grip;
+
+                if (pt.X <= corner && pt.Y <= corner) { m.Result = (IntPtr)NativeMethods.HTTOPLEFT; return; }
+                if (pt.X >= ClientSize.Width - corner && pt.Y <= corner) { m.Result = (IntPtr)NativeMethods.HTTOPRIGHT; return; }
+                if (pt.X <= corner && pt.Y >= ClientSize.Height - corner) { m.Result = (IntPtr)NativeMethods.HTBOTTOMLEFT; return; }
+                if (pt.X >= ClientSize.Width - corner && pt.Y >= ClientSize.Height - corner) { m.Result = (IntPtr)NativeMethods.HTBOTTOMRIGHT; return; }
+                if (leftEdge) { m.Result = (IntPtr)NativeMethods.HTLEFT; return; }
+                if (rightEdge) { m.Result = (IntPtr)NativeMethods.HTRIGHT; return; }
+                if (topEdge) { m.Result = (IntPtr)NativeMethods.HTTOP; return; }
+                if (bottomEdge) { m.Result = (IntPtr)NativeMethods.HTBOTTOM; return; }
+            }
+            else if (m.Msg == NativeMethods.WM_SIZING && _baseClientSize.Width > 0 && _baseClientSize.Height > 0)
+            {
+                NativeMethods.RECT rc = (NativeMethods.RECT)Marshal.PtrToStructure(m.LParam, typeof(NativeMethods.RECT));
+                double ratio = _baseClientSize.Width / (double)_baseClientSize.Height;
+                int minW = MinimumSize.Width > 0 ? MinimumSize.Width : 560;
+                int maxW = MaximumSize.Width > 0 ? MaximumSize.Width : 1800;
+                int minH = (int)Math.Round(minW / ratio);
+                int maxH = (int)Math.Round(maxW / ratio);
+                int edge = m.WParam.ToInt32();
+
+                int candW = rc.Right - rc.Left;
+                int candH = rc.Bottom - rc.Top;
+                int targetW;
+                int targetH;
+
+                if (edge == NativeMethods.WMSZ_LEFT || edge == NativeMethods.WMSZ_RIGHT)
+                {
+                    targetW = Math.Max(minW, Math.Min(maxW, candW));
+                    targetH = (int)Math.Round(targetW / ratio);
+                    if (edge == NativeMethods.WMSZ_LEFT) rc.Left = rc.Right - targetW;
+                    else rc.Right = rc.Left + targetW;
+                    rc.Bottom = rc.Top + targetH;
+                }
+                else if (edge == NativeMethods.WMSZ_TOP || edge == NativeMethods.WMSZ_BOTTOM)
+                {
+                    targetH = Math.Max(minH, Math.Min(maxH, candH));
+                    targetW = (int)Math.Round(targetH * ratio);
+                    if (edge == NativeMethods.WMSZ_TOP) rc.Top = rc.Bottom - targetH;
+                    else rc.Bottom = rc.Top + targetH;
+                    rc.Right = rc.Left + targetW;
+                }
+                else
+                {
+                    int wFromH = (int)Math.Round(candH * ratio);
+                    targetW = Math.Abs(candW - Width) >= Math.Abs(wFromH - Width) ? candW : wFromH;
+                    targetW = Math.Max(minW, Math.Min(maxW, targetW));
+                    targetH = (int)Math.Round(targetW / ratio);
+
+                    if (edge == NativeMethods.WMSZ_TOPLEFT)
+                    {
+                        rc.Left = rc.Right - targetW;
+                        rc.Top = rc.Bottom - targetH;
+                    }
+                    else if (edge == NativeMethods.WMSZ_TOPRIGHT)
+                    {
+                        rc.Right = rc.Left + targetW;
+                        rc.Top = rc.Bottom - targetH;
+                    }
+                    else if (edge == NativeMethods.WMSZ_BOTTOMLEFT)
+                    {
+                        rc.Left = rc.Right - targetW;
+                        rc.Bottom = rc.Top + targetH;
+                    }
+                    else
+                    {
+                        rc.Right = rc.Left + targetW;
+                        rc.Bottom = rc.Top + targetH;
+                    }
+                }
+
+                Marshal.StructureToPtr(rc, m.LParam, true);
+                m.Result = (IntPtr)1;
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
             Graphics g = e.Graphics;
-            // Top 3px gradient accent bar
-            Rectangle topRect = new Rectangle(0, 0, Width, 3);
+            // Top accent bar scaled proportionally
+            int barH = Math.Max(2, (int)Math.Round(3 * _uiScale));
+            Rectangle topRect = new Rectangle(0, 0, Width, barH);
             using (LinearGradientBrush lg = new LinearGradientBrush(topRect, _pal.TopGradStart, _pal.TopGradEnd, 0.0f))
             {
                 ColorBlend cb = new ColorBlend();
