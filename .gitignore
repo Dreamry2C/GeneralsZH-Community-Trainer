@@ -1,0 +1,11 @@
+# Build outputs & release binaries
+*.pdb
+*.exe
+bin/
+obj/
+release/
+
+# Local test & temp files
+self_test_result.txt
+*.log
+*.tmp
