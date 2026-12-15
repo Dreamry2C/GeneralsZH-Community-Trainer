@@ -1,12 +1,15 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Text;
 using System.IO;
 using System.Media;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 namespace ZhCommunityTrainer
 {
@@ -17,6 +20,9 @@ namespace ZhCommunityTrainer
         public const uint PROCESS_VM_OPERATION = 0x0008;
         public const uint PROCESS_QUERY_INFORMATION = 0x0400;
         public const uint PAGE_EXECUTE_READWRITE = 0x40;
+        public const uint MEM_COMMIT = 0x1000;
+        public const uint MEM_RESERVE = 0x2000;
+        public const uint MEM_RELEASE = 0x8000;
 
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, int dwProcessId);
@@ -49,6 +55,21 @@ namespace ZhCommunityTrainer
             out uint lpflOldProtect);
 
         [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern IntPtr VirtualAllocEx(
+            IntPtr hProcess,
+            IntPtr lpAddress,
+            UIntPtr dwSize,
+            uint flAllocationType,
+            uint flProtect);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool VirtualFreeEx(
+            IntPtr hProcess,
+            IntPtr lpAddress,
+            UIntPtr dwSize,
+            uint dwFreeType);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool FlushInstructionCache(
             IntPtr hProcess,
             IntPtr lpBaseAddress,
@@ -65,6 +86,15 @@ namespace ZhCommunityTrainer
 
         [DllImport("user32.dll")]
         public static extern bool SetProcessDPIAware();
+
+        [DllImport("user32.dll")]
+        public static extern bool ReleaseCapture();
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr SendMessage(IntPtr hWnd, int msg, int wParam, int lParam);
+
+        public const int WM_NCLBUTTONDOWN = 0x00A1;
+        public const int HTCAPTION = 0x0002;
     }
 
     internal struct PatternToken
@@ -219,14 +249,24 @@ namespace ZhCommunityTrainer
         public uint MatchWeaponAmmo;
         public uint MatchProduction;
         public uint MatchShroudGetStatus;
-        public uint MatchShroudW3DRender;
+        public uint MatchShroudGetStatusWorld;
+        public uint MatchShroudFlatTerrain;
+        public uint MatchShroudW3DRenderCopy;
+        public uint MatchShroudW3DRelease;
+        public uint MatchShroudPartStatus;
+        public uint MatchShroudRadarDraw;
+        public uint MatchObjGetControllingPlayer;
+
+        public uint ObjTeamOffset;
+        public byte TeamProtoOffset;
+        public byte ProtoOwnerOffset;
 
         public int ResolvedCount;
         public List<string> DiagnosticLines = new List<string>();
 
         public bool IsReady
         {
-            get { return ResolvedCount == 8; }
+            get { return ResolvedCount == 13; }
         }
     }
 
@@ -238,11 +278,133 @@ namespace ZhCommunityTrainer
         public byte[] OriginalBytes;
         public bool Applied;
 
-        public CodePatch(string name, uint address, byte[] patchedBytes)
+        public CodePatch(string name, uint address, byte[] patchedBytes, byte[] originalBytes)
         {
             Name = name;
             Address = address;
             PatchedBytes = patchedBytes;
+            OriginalBytes = originalBytes;
+        }
+    }
+
+    internal sealed class X86Emitter
+    {
+        private readonly uint _baseVa;
+        private readonly List<byte> _buf = new List<byte>();
+        private readonly Dictionary<string, int> _labels = new Dictionary<string, int>();
+        private readonly List<RelFixup> _fixups = new List<RelFixup>();
+
+        private struct RelFixup
+        {
+            public int DispOffset;
+            public int NextIpOffset;
+            public string TargetLabel;
+            public uint AbsoluteTarget;
+            public bool IsShort;
+        }
+
+        public X86Emitter(uint baseVa)
+        {
+            _baseVa = baseVa;
+        }
+
+        public int Position
+        {
+            get { return _buf.Count; }
+        }
+
+        public uint CurrentVa
+        {
+            get { return _baseVa + (uint)_buf.Count; }
+        }
+
+        public void Reserve(int count)
+        {
+            for (int i = 0; i < count; i++) _buf.Add(0);
+        }
+
+        public void Align(int alignment)
+        {
+            while ((_buf.Count % alignment) != 0) _buf.Add(0x90);
+        }
+
+        public void Mark(string label)
+        {
+            _labels[label] = _buf.Count;
+        }
+
+        public void EmitByte(byte b)
+        {
+            _buf.Add(b);
+        }
+
+        public void EmitBytes(params byte[] bytes)
+        {
+            if (bytes == null) return;
+            for (int i = 0; i < bytes.Length; i++) _buf.Add(bytes[i]);
+        }
+
+        public void EmitUInt32(uint v)
+        {
+            EmitBytes(BitConverter.GetBytes(v));
+        }
+
+        public void EmitJmpLabel(string label)
+        {
+            EmitByte(0xE9);
+            int dispOff = _buf.Count;
+            EmitUInt32(0);
+            _fixups.Add(new RelFixup { DispOffset = dispOff, NextIpOffset = _buf.Count, TargetLabel = label, IsShort = false });
+        }
+
+        public void EmitCallLabel(string label)
+        {
+            EmitByte(0xE8);
+            int dispOff = _buf.Count;
+            EmitUInt32(0);
+            _fixups.Add(new RelFixup { DispOffset = dispOff, NextIpOffset = _buf.Count, TargetLabel = label, IsShort = false });
+        }
+
+        public void EmitJzShort(string label)
+        {
+            EmitByte(0x74);
+            int dispOff = _buf.Count;
+            EmitByte(0);
+            _fixups.Add(new RelFixup { DispOffset = dispOff, NextIpOffset = _buf.Count, TargetLabel = label, IsShort = true });
+        }
+
+        public void EmitJmpAbs(uint targetVa)
+        {
+            EmitByte(0xE9);
+            int dispOff = _buf.Count;
+            EmitUInt32(0);
+            _fixups.Add(new RelFixup { DispOffset = dispOff, NextIpOffset = _buf.Count, TargetLabel = null, AbsoluteTarget = targetVa, IsShort = false });
+        }
+
+        public byte[] Build()
+        {
+            byte[] arr = _buf.ToArray();
+            for (int i = 0; i < _fixups.Count; i++)
+            {
+                RelFixup f = _fixups[i];
+                uint targetVa = f.TargetLabel != null ? (_baseVa + (uint)_labels[f.TargetLabel]) : f.AbsoluteTarget;
+                uint nextIpVa = _baseVa + (uint)f.NextIpOffset;
+                long rel = (long)targetVa - (long)nextIpVa;
+                if (f.IsShort)
+                {
+                    if (rel < -128 || rel > 127)
+                    {
+                        throw new InvalidOperationException("Short branch out of range: " + f.TargetLabel);
+                    }
+                    arr[f.DispOffset] = unchecked((byte)(sbyte)rel);
+                }
+                else
+                {
+                    byte[] rb = BitConverter.GetBytes(unchecked((int)rel));
+                    Buffer.BlockCopy(rb, 0, arr, f.DispOffset, 4);
+                }
+            }
+            return arr;
         }
     }
 
@@ -255,7 +417,12 @@ namespace ZhCommunityTrainer
         public const string PatWeaponAmmo = "8B 4E 30 8B 46 14 49 48 89 4E 30 89 46 14 0F 85";
         public const string PatProduction = "DB 47 14 89 44 24 10 DB 44 24 10 DE F9 D8 0D ?? ?? ?? ?? D9 57 10 D8 1D ?? ?? ?? ?? DF E0 F6 C4 01 0F 85";
         public const string PatShroudGetStatus = "57 8B 7C 24 08 85 FF 7D 09 B8 02 00 00 00 5F C2 0C 00";
-        public const string PatShroudW3DRender = "55 8B EC 83 EC 24 53 56 8B F1 89 75 F0 8B 46 18 85 C0 0F 84";
+        public const string PatShroudGetStatusWorld = "55 8B EC 83 EC 08 8B 45 0C 8B D1 53 56 D9 00 D8 62 10";
+        public const string PatShroudFlatTerrain = "8B 87 8C 05 00 00 85 C0 75 25 8B 8F 38 05 00 00 85 C9 74 1B";
+        public const string PatShroudW3DRenderCopy = "8B D8 8A 46 35 84 C0 89 5D EC 74 10 8A 56 36 53 52 8B CE C6 46 35 00 E8 ?? ?? ?? ?? 8B 46 20";
+        public const string PatShroudPartStatus = "8A 48 44 84 C9 75 13 8B 4C 24 0C 33 C0 C7 44 8E 30 00 00 00 00 5E 59 C2 04 00 57 8B 7C 24 10 8B 44 BE 30";
+        public const string PatShroudRadarDraw = "8B 0D ?? ?? ?? ?? 8A 81 71 0A 00 00 84 C0 74 2D 8B 44 24 1C 6A 02 6A FF";
+        public const string PatObjGetControllingPlayer = "8B 89 ?? ?? 00 00 85 C9 74 05 E9 ?? ?? ?? ?? 33 C0 C3";
 
         public static SignatureSet ResolveFromBuffer(byte[] codeBuf, uint codeBaseVa)
         {
@@ -309,8 +476,68 @@ namespace ZhCommunityTrainer
             set.MatchShroudGetStatus = FindUnique(codeBuf, codeBaseVa, "Shroud_GetStatus", PatShroudGetStatus, set.DiagnosticLines);
             if (set.MatchShroudGetStatus != 0) set.ResolvedCount++;
 
-            set.MatchShroudW3DRender = FindUnique(codeBuf, codeBaseVa, "Shroud_W3DRender", PatShroudW3DRender, set.DiagnosticLines);
-            if (set.MatchShroudW3DRender != 0) set.ResolvedCount++;
+            set.MatchShroudGetStatusWorld = FindUnique(codeBuf, codeBaseVa, "Shroud_GetStatusWorld", PatShroudGetStatusWorld, set.DiagnosticLines);
+            if (set.MatchShroudGetStatusWorld != 0) set.ResolvedCount++;
+
+            set.MatchShroudFlatTerrain = FindUnique(codeBuf, codeBaseVa, "Shroud_FlatTerrain", PatShroudFlatTerrain, set.DiagnosticLines);
+            if (set.MatchShroudFlatTerrain != 0) set.ResolvedCount++;
+
+            set.MatchShroudW3DRenderCopy = FindUnique(codeBuf, codeBaseVa, "Shroud_W3DRenderCopy", PatShroudW3DRenderCopy, set.DiagnosticLines);
+            if (set.MatchShroudW3DRenderCopy != 0)
+            {
+                int startOff = (int)(set.MatchShroudW3DRenderCopy - codeBaseVa);
+                int maxScan = Math.Min(startOff + 0x100, codeBuf.Length - 6);
+                for (int i = startOff + 32; i <= maxScan; i++)
+                {
+                    if (codeBuf[i] == 0x8B && codeBuf[i + 1] == 0x5D && codeBuf[i + 2] == 0xEC &&
+                        codeBuf[i + 3] == 0x8B && codeBuf[i + 4] == 0xCB && codeBuf[i + 5] == 0xE8)
+                    {
+                        set.MatchShroudW3DRelease = codeBaseVa + (uint)i;
+                        set.ResolvedCount++;
+                        set.DiagnosticLines.Add(string.Format("  -> ShroudRelease = 0x{0:X8}", set.MatchShroudW3DRelease));
+                        break;
+                    }
+                }
+            }
+
+            set.MatchShroudPartStatus = FindUnique(codeBuf, codeBaseVa, "Shroud_PartObjStatus", PatShroudPartStatus, set.DiagnosticLines);
+            if (set.MatchShroudPartStatus != 0) set.ResolvedCount++;
+
+            set.MatchShroudRadarDraw = FindUnique(codeBuf, codeBaseVa, "Shroud_RadarDraw", PatShroudRadarDraw, set.DiagnosticLines);
+            if (set.MatchShroudRadarDraw != 0) set.ResolvedCount++;
+
+            uint hitCtrl = FindUnique(codeBuf, codeBaseVa, "Obj_GetControllingPlayer", PatObjGetControllingPlayer, set.DiagnosticLines);
+            if (hitCtrl != 0)
+            {
+                set.MatchObjGetControllingPlayer = hitCtrl;
+                int off = (int)(hitCtrl - codeBaseVa);
+                if (off + 18 <= codeBuf.Length)
+                {
+                    uint objTeamOff = BitConverter.ToUInt32(codeBuf, off + 2);
+                    int relTeamCtrl = BitConverter.ToInt32(codeBuf, off + 11);
+                    uint teamGetCtrlVa = (uint)((int)(hitCtrl + 15) + relTeamCtrl);
+                    int teamOff = (int)(teamGetCtrlVa - codeBaseVa);
+                    if (teamOff >= 0 && teamOff + 7 <= codeBuf.Length &&
+                        codeBuf[teamOff] == 0x8B && codeBuf[teamOff + 1] == 0x41 &&
+                        codeBuf[teamOff + 3] == 0x8B && codeBuf[teamOff + 4] == 0x40 &&
+                        codeBuf[teamOff + 6] == 0xC3)
+                    {
+                        set.ObjTeamOffset = objTeamOff;
+                        set.TeamProtoOffset = codeBuf[teamOff + 2];
+                        set.ProtoOwnerOffset = codeBuf[teamOff + 5];
+                        set.ResolvedCount++;
+                        set.DiagnosticLines.Add(string.Format(
+                            "  -> ObjTeam=0x{0:X}, TeamProto=0x{1:X}, ProtoOwner=0x{2:X}",
+                            set.ObjTeamOffset,
+                            set.TeamProtoOffset,
+                            set.ProtoOwnerOffset));
+                    }
+                    else
+                    {
+                        set.DiagnosticLines.Add("  -> [FAIL] Team::getControllingPlayer layout mismatch");
+                    }
+                }
+            }
 
             return set;
         }
@@ -337,11 +564,25 @@ namespace ZhCommunityTrainer
 
         public const uint DefaultGrantMoney = 200000000u;
 
+        private bool _selfOnlyScope = true;
+        public bool SelfOnlyScope
+        {
+            get { return _selfOnlyScope; }
+            set
+            {
+                _selfOnlyScope = value;
+                SyncScopeFlagToGame();
+            }
+        }
+
         public bool LockEnergy { get; set; }
         public bool FastBuildEnabled { get; private set; }
         public bool AmmoPatchEnabled { get; private set; }
         public bool ProductionPatchEnabled { get; private set; }
         public bool RevealMapEnabled { get; private set; }
+
+        private uint _caveBase;
+        private const uint CaveSize = 4096;
 
         // Tracked objects: objPtr -> objId (validate objId before touching memory)
         private readonly Dictionary<uint, uint> _invincibleObjects = new Dictionary<uint, uint>();
@@ -464,15 +705,265 @@ namespace ZhCommunityTrainer
             _productionPatches.Clear();
             _revealPatches.Clear();
 
-            _fastBuildPatches.Add(new CodePatch("DozerBuild_1", Signatures.MatchDozerBuild + 6, new byte[] { 0x90, 0x90, 0x90, 0x90 }));
-            _fastBuildPatches.Add(new CodePatch("DozerBuild_2", Signatures.MatchDozerBuild + 35, new byte[] { 0x90, 0x90, 0x90, 0x90 }));
+            // Read original instruction bytes for scoped code-cave & shroud trampolines
+            uint dozer1Addr = Signatures.MatchDozerBuild;
+            uint dozer2Addr = Signatures.MatchDozerBuild + 35;
+            uint ammoAddr = Signatures.MatchWeaponAmmo;
+            uint prodAddr = Signatures.MatchProduction + 33;
 
-            _ammoPatches.Add(new CodePatch("WeaponAmmo_Dec", Signatures.MatchWeaponAmmo + 7, new byte[] { 0x90 }));
+            uint flatShroudAddr = Signatures.MatchShroudFlatTerrain + 18;
+            uint w3dFill1Addr = Signatures.MatchShroudW3DRenderCopy + 10;
+            uint w3dFill1bAddr = Signatures.MatchShroudW3DRenderCopy + 19;
+            uint w3dFill2Addr = Signatures.MatchShroudW3DRenderCopy + 28;
+            uint statusCellAddr = Signatures.MatchShroudGetStatus;
+            uint statusWorldAddr = Signatures.MatchShroudGetStatusWorld;
+            uint partStatusAddr = Signatures.MatchShroudPartStatus + 26;
+            uint radarDrawAddr = Signatures.MatchShroudRadarDraw + 14;
 
-            _productionPatches.Add(new CodePatch("Production_Jne", Signatures.MatchProduction + 33, new byte[] { 0x90, 0x90, 0x90, 0x90, 0x90, 0x90 }));
+            byte[] origDozer1 = ReadBytesRaw(ProcessHandle, dozer1Addr, 10);
+            byte[] origDozer2 = ReadBytesRaw(ProcessHandle, dozer2Addr, 8);
+            byte[] origAmmo = ReadBytesRaw(ProcessHandle, ammoAddr, 8);
+            byte[] origProd = ReadBytesRaw(ProcessHandle, prodAddr, 6);
 
-            _revealPatches.Add(new CodePatch("Shroud_GetStatus", Signatures.MatchShroudGetStatus + 7, new byte[] { 0x90, 0x90 }));
-            _revealPatches.Add(new CodePatch("Shroud_W3DRender", Signatures.MatchShroudW3DRender + 16, new byte[] { 0x31, 0xC0 }));
+            byte[] origFlat = ReadBytesRaw(ProcessHandle, flatShroudAddr, 1);
+            byte[] origW3d1 = ReadBytesRaw(ProcessHandle, w3dFill1Addr, 5);
+            byte[] origW3d1b = ReadBytesRaw(ProcessHandle, w3dFill1bAddr, 4);
+            byte[] origW3d2 = ReadBytesRaw(ProcessHandle, w3dFill2Addr, 5);
+            byte[] origStatusCell = ReadBytesRaw(ProcessHandle, statusCellAddr, 5);
+            byte[] origStatusWorld = ReadBytesRaw(ProcessHandle, statusWorldAddr, 6);
+            byte[] origPartStatus = ReadBytesRaw(ProcessHandle, partStatusAddr, 5);
+            byte[] origRadarDraw = ReadBytesRaw(ProcessHandle, radarDrawAddr, 1);
+
+            bool validScoped =
+                origDozer1 != null && origDozer1[0] == 0xD9 && origDozer1[6] == 0xD8 &&
+                origDozer2 != null && origDozer2[0] == 0xD8 && origDozer2[4] == 0x8B &&
+                origAmmo != null && origAmmo[6] == 0x49 && origAmmo[7] == 0x48 &&
+                origProd != null && origProd[0] == 0x0F && origProd[1] == 0x85;
+
+            bool validShroud =
+                origFlat != null && origFlat[0] == 0x74 &&
+                origW3d1 != null && origW3d1[0] == 0x74 && origW3d1[1] == 0x10 &&
+                origW3d1b != null && origW3d1b[0] == 0xC6 && origW3d1b[1] == 0x46 && origW3d1b[2] == 0x35 && origW3d1b[3] == 0x00 &&
+                origW3d2 != null && origW3d2[0] == 0x8B && origW3d2[1] == 0x46 &&
+                origStatusCell != null && origStatusCell[0] == 0x57 &&
+                origStatusWorld != null && origStatusWorld[0] == 0x55 &&
+                origPartStatus != null && origPartStatus[0] == 0x57 && origPartStatus[1] == 0x8B && origPartStatus[2] == 0x7C && origPartStatus[3] == 0x24 && origPartStatus[4] == 0x10 &&
+                origRadarDraw != null && origRadarDraw[0] == 0x74 &&
+                Signatures.MatchShroudW3DRelease > w3dFill2Addr;
+
+            if (!validScoped || !validShroud)
+            {
+                return;
+            }
+
+            IntPtr mem = NativeMethods.VirtualAllocEx(
+                ProcessHandle,
+                IntPtr.Zero,
+                new UIntPtr(CaveSize),
+                NativeMethods.MEM_COMMIT | NativeMethods.MEM_RESERVE,
+                NativeMethods.PAGE_EXECUTE_READWRITE);
+            if (mem == IntPtr.Zero)
+            {
+                return;
+            }
+
+            _caveBase = unchecked((uint)mem.ToInt32());
+
+            X86Emitter asm = new X86Emitter(_caveBase);
+            // Offset 0x00: uint32 SelfOnlyFlag (1 = 仅自己, 0 = 全局)
+            asm.EmitUInt32(_selfOnlyScope ? 1u : 0u);
+            asm.Align(16);
+
+            // Helper: Input EAX = Object*, Output ZF = 1 if cheat should apply, ZF = 0 if normal
+            // Clobbers EAX only; preserves EBX/ECX/EDX/ESI/EDI/EBP/ESP
+            asm.Mark("Helper");
+            // cmp dword ptr [_caveBase], 0
+            asm.EmitBytes(0x83, 0x3D);
+            asm.EmitUInt32(_caveBase);
+            asm.EmitByte(0x00);
+            asm.EmitJzShort("RetYes");
+
+            // test eax, eax -> jz RetNo
+            asm.EmitBytes(0x85, 0xC0);
+            asm.EmitJzShort("RetNo");
+
+            // mov eax, [eax + ObjTeamOffset]
+            asm.EmitBytes(0x8B, 0x80);
+            asm.EmitUInt32(Signatures.ObjTeamOffset);
+            asm.EmitBytes(0x85, 0xC0);
+            asm.EmitJzShort("RetNo");
+
+            // mov eax, [eax + TeamProtoOffset]
+            asm.EmitBytes(0x8B, 0x40, Signatures.TeamProtoOffset);
+            asm.EmitBytes(0x85, 0xC0);
+            asm.EmitJzShort("RetNo");
+
+            // mov eax, [eax + ProtoOwnerOffset]
+            asm.EmitBytes(0x8B, 0x40, Signatures.ProtoOwnerOffset);
+            asm.EmitBytes(0x85, 0xC0);
+            asm.EmitJzShort("RetNo");
+
+            // push edx; mov edx, [PtrThePlayerList]; test edx, edx; jz PopNo
+            asm.EmitByte(0x52);
+            asm.EmitBytes(0x8B, 0x15);
+            asm.EmitUInt32(Signatures.PtrThePlayerList);
+            asm.EmitBytes(0x85, 0xD2);
+            asm.EmitJzShort("PopNo");
+
+            // cmp eax, [edx + 0x0C] ; pop edx ; ret (pop & ret preserve EFLAGS)
+            asm.EmitBytes(0x3B, 0x42, 0x0C);
+            asm.EmitByte(0x5A);
+            asm.EmitByte(0xC3);
+
+            asm.Mark("RetYes");
+            asm.EmitBytes(0x31, 0xC0, 0xC3); // xor eax, eax; ret (ZF=1)
+
+            asm.Mark("RetNo");
+            asm.EmitBytes(0x0C, 0x01, 0xC3); // or al, 1; ret (ZF=0)
+
+            asm.Mark("PopNo");
+            asm.EmitBytes(0x5A, 0x0C, 0x01, 0xC3); // pop edx; or al, 1; ret (ZF=0)
+
+            // HelperIdx: Input EAX = playerIndex, Output ZF = 1 if local player's index
+            asm.Align(16);
+            asm.Mark("HelperIdx");
+            asm.EmitByte(0x52); // push edx
+            asm.EmitBytes(0x8B, 0x15);
+            asm.EmitUInt32(Signatures.PtrThePlayerList);
+            asm.EmitBytes(0x85, 0xD2);
+            asm.EmitJzShort("IdxPopNo");
+            asm.EmitBytes(0x8B, 0x52, 0x0C); // mov edx, [edx + 0x0C] (localPlayer)
+            asm.EmitBytes(0x85, 0xD2);
+            asm.EmitJzShort("IdxPopNo");
+            asm.EmitBytes(0x3B, 0x42, 0x24); // cmp eax, [edx + 0x24] (Player::m_playerIndex)
+            asm.EmitByte(0x5A); // pop edx
+            asm.EmitByte(0xC3);
+            asm.Mark("IdxPopNo");
+            asm.EmitBytes(0x5A, 0x0C, 0x01, 0xC3);
+
+            // Stub 1: DozerBuild_1 (+0, 10 bytes) -> return to +10
+            asm.Align(16);
+            uint stubDozer1Va = asm.CurrentVa;
+            for (int i = 0; i < 6; i++) asm.EmitByte(origDozer1[i]); // fld [const100]
+            asm.EmitBytes(0x8B, 0xC6); // mov eax, esi (building Object*)
+            asm.EmitCallLabel("Helper");
+            asm.EmitJzShort("Dozer1SkipFdiv");
+            for (int i = 6; i < 10; i++) asm.EmitByte(origDozer1[i]); // fdiv [esp+14h]
+            asm.Mark("Dozer1SkipFdiv");
+            asm.EmitJmpAbs(dozer1Addr + 10);
+
+            // Stub 2: DozerBuild_2 (+35, 8 bytes) -> return to +43
+            asm.Align(16);
+            uint stubDozer2Va = asm.CurrentVa;
+            asm.EmitBytes(0x8B, 0xC6); // mov eax, esi
+            asm.EmitCallLabel("Helper");
+            asm.EmitJzShort("Dozer2SkipFdiv");
+            for (int i = 0; i < 4; i++) asm.EmitByte(origDozer2[i]); // fdiv [esp+14h]
+            asm.Mark("Dozer2SkipFdiv");
+            for (int i = 4; i < 8; i++) asm.EmitByte(origDozer2[i]); // mov eax, [esp+10h]
+            asm.EmitJmpAbs(dozer2Addr + 8);
+
+            // Stub 3: WeaponAmmo (+0, 8 bytes) -> return to +8
+            asm.Align(16);
+            uint stubAmmoVa = asm.CurrentVa;
+            asm.EmitBytes(0x8B, 0xC7); // mov eax, edi (sourceObj, may be null)
+            asm.EmitCallLabel("Helper");
+            asm.EmitJzShort("AmmoSkipDec");
+            for (int i = 0; i < 8; i++) asm.EmitByte(origAmmo[i]); // mov ecx,[esi+30]; mov eax,[esi+14]; dec ecx; dec eax
+            asm.EmitJmpAbs(ammoAddr + 8);
+            asm.Mark("AmmoSkipDec");
+            for (int i = 0; i < 7; i++) asm.EmitByte(origAmmo[i]); // mov ecx,[esi+30]; mov eax,[esi+14]; dec ecx
+            asm.EmitBytes(0x85, 0xC0); // test eax, eax (set ZF for jne empty-clip check)
+            asm.EmitJmpAbs(ammoAddr + 8);
+
+            // Stub 4: Production (+33, 6 bytes: jne origTarget)
+            asm.Align(16);
+            uint stubProdVa = asm.CurrentVa;
+            int prodRelTarget = BitConverter.ToInt32(origProd, 2);
+            uint prodJneTarget = (uint)((int)(prodAddr + 6) + prodRelTarget);
+            asm.EmitJzShort("ProdComplete"); // if test ah, 1 already yielded ZF=1
+            asm.EmitByte(0x50); // push eax
+            asm.EmitBytes(0x8B, 0xC3); // mov eax, ebx (producing structure Object*)
+            asm.EmitCallLabel("Helper");
+            asm.EmitByte(0x58); // pop eax (preserves ZF)
+            asm.EmitJzShort("ProdComplete");
+            asm.EmitJmpAbs(prodJneTarget);
+            asm.Mark("ProdComplete");
+            asm.EmitJmpAbs(prodAddr + 6);
+
+            // Stub 5: Shroud_GetStatus (cell x, y) -> returns 0 (CLEAR) for localPlayer only
+            asm.Align(16);
+            uint stubShroudCellVa = asm.CurrentVa;
+            asm.EmitBytes(0x8B, 0x44, 0x24, 0x04); // mov eax, [esp + 4] (playerIndex)
+            asm.EmitCallLabel("HelperIdx");
+            asm.EmitJzShort("CellClear");
+            asm.EmitBytes(origStatusCell);
+            asm.EmitJmpAbs(statusCellAddr + 5);
+            asm.Mark("CellClear");
+            asm.EmitBytes(0x31, 0xC0, 0xC2, 0x0C, 0x00); // xor eax, eax; ret 0x0C
+
+            // Stub 6: Shroud_GetStatusWorld (Coord3D*) -> returns 0 (CLEAR) for localPlayer only
+            asm.Align(16);
+            uint stubShroudWorldVa = asm.CurrentVa;
+            asm.EmitBytes(0x8B, 0x44, 0x24, 0x04); // mov eax, [esp + 4] (playerIndex)
+            asm.EmitCallLabel("HelperIdx");
+            asm.EmitJzShort("WorldClear");
+            asm.EmitBytes(origStatusWorld);
+            asm.EmitJmpAbs(statusWorldAddr + 6);
+            asm.Mark("WorldClear");
+            asm.EmitBytes(0x31, 0xC0, 0xC2, 0x08, 0x00); // xor eax, eax; ret 0x08
+
+            // Stub 7: Shroud_PartObjStatus (PartitionData::getShroudStatus) -> returns 1 (OBJECTSHROUD_CLEAR) for localPlayer only
+            asm.Align(16);
+            uint stubPartStatusVa = asm.CurrentVa;
+            asm.EmitBytes(0x8B, 0x44, 0x24, 0x0C); // mov eax, [esp + 0x0C] (playerIndex)
+            asm.EmitCallLabel("HelperIdx");
+            asm.EmitJzShort("PartStatusClear");
+            asm.EmitBytes(origPartStatus);
+            asm.EmitJmpAbs(partStatusAddr + 5);
+            asm.Mark("PartStatusClear");
+            asm.EmitBytes(0xB8, 0x01, 0x00, 0x00, 0x00, 0x5E, 0x59, 0xC2, 0x04, 0x00); // mov eax, 1; pop esi; pop ecx; ret 4
+
+            byte[] caveBytes = asm.Build();
+            if (!WriteCodeBytes(_caveBase, caveBytes))
+            {
+                NativeMethods.VirtualFreeEx(ProcessHandle, new IntPtr(unchecked((int)_caveBase)), UIntPtr.Zero, NativeMethods.MEM_RELEASE);
+                _caveBase = 0;
+                return;
+            }
+
+            _fastBuildPatches.Add(new CodePatch("DozerBuild_1", dozer1Addr, BuildJmpPatch(dozer1Addr, stubDozer1Va, 10), origDozer1));
+            _fastBuildPatches.Add(new CodePatch("DozerBuild_2", dozer2Addr, BuildJmpPatch(dozer2Addr, stubDozer2Va, 8), origDozer2));
+            _ammoPatches.Add(new CodePatch("WeaponAmmo_Dec", ammoAddr, BuildJmpPatch(ammoAddr, stubAmmoVa, 8), origAmmo));
+            _productionPatches.Add(new CodePatch("Production_Jne", prodAddr, BuildJmpPatch(prodAddr, stubProdVa, 6), origProd));
+
+            _revealPatches.Add(new CodePatch("Shroud_FlatTerrain", flatShroudAddr, new byte[] { 0xEB }, origFlat));
+            _revealPatches.Add(new CodePatch("Shroud_W3DFillClear_1", w3dFill1Addr, new byte[] { 0x90, 0x90, 0xB2, 0xFF, 0x90 }, origW3d1));
+            _revealPatches.Add(new CodePatch("Shroud_W3DFillClear_1b", w3dFill1bAddr, new byte[] { 0x90, 0x90, 0x90, 0x90 }, origW3d1b));
+            _revealPatches.Add(new CodePatch("Shroud_W3DFillClear_2", w3dFill2Addr, BuildJmpPatch(w3dFill2Addr, Signatures.MatchShroudW3DRelease, 5), origW3d2));
+            _revealPatches.Add(new CodePatch("Shroud_RadarDraw", radarDrawAddr, new byte[] { 0xEB }, origRadarDraw));
+            _revealPatches.Add(new CodePatch("Shroud_GetStatus", statusCellAddr, BuildJmpPatch(statusCellAddr, stubShroudCellVa, 5), origStatusCell));
+            _revealPatches.Add(new CodePatch("Shroud_GetStatusWorld", statusWorldAddr, BuildJmpPatch(statusWorldAddr, stubShroudWorldVa, 6), origStatusWorld));
+            _revealPatches.Add(new CodePatch("Shroud_PartObjStatus", partStatusAddr, BuildJmpPatch(partStatusAddr, stubPartStatusVa, 5), origPartStatus));
+        }
+
+        private static byte[] BuildJmpPatch(uint srcVa, uint dstVa, int totalLen)
+        {
+            byte[] patch = new byte[totalLen];
+            patch[0] = 0xE9;
+            int rel = unchecked((int)((long)dstVa - (long)(srcVa + 5)));
+            byte[] rb = BitConverter.GetBytes(rel);
+            Buffer.BlockCopy(rb, 0, patch, 1, 4);
+            for (int i = 5; i < totalLen; i++) patch[i] = 0x90;
+            return patch;
+        }
+
+        private void SyncScopeFlagToGame()
+        {
+            if (IsAttached && _caveBase != 0)
+            {
+                WriteUInt32(_caveBase, _selfOnlyScope ? 1u : 0u);
+            }
         }
 
         public void Detach(bool restorePatches)
@@ -481,6 +972,22 @@ namespace ZhCommunityTrainer
             {
                 try { RestoreAll(false); } catch { }
             }
+
+            if (restorePatches && ProcessHandle != IntPtr.Zero && _caveBase != 0)
+            {
+                try
+                {
+                    NativeMethods.VirtualFreeEx(
+                        ProcessHandle,
+                        new IntPtr(unchecked((int)_caveBase)),
+                        UIntPtr.Zero,
+                        NativeMethods.MEM_RELEASE);
+                }
+                catch
+                {
+                }
+            }
+            _caveBase = 0;
 
             _invincibleObjects.Clear();
             _ammoObjects.Clear();
@@ -720,9 +1227,9 @@ namespace ZhCommunityTrainer
 
         public bool ApplyGeneralCombo()
         {
-            LockEnergy = true;
             uint player;
             if (!TryGetLocalPlayer(out player)) return false;
+            LockEnergy = true;
             AddMoney(DefaultGrantMoney);
             ApplyInfiniteEnergy(player);
             WriteInt32(player + 0x2E4, 999999);
@@ -737,11 +1244,12 @@ namespace ZhCommunityTrainer
 
         public bool SetFastBuild(bool enable)
         {
-            if (!IsAttached)
+            if (!IsAttached || _fastBuildPatches.Count == 0)
             {
                 FastBuildEnabled = false;
                 return false;
             }
+            SyncScopeFlagToGame();
             if (ApplyPatchList(_fastBuildPatches, enable))
             {
                 FastBuildEnabled = enable;
@@ -752,11 +1260,12 @@ namespace ZhCommunityTrainer
 
         public bool SetAmmoPatch(bool enable)
         {
-            if (!IsAttached)
+            if (!IsAttached || _ammoPatches.Count == 0)
             {
                 AmmoPatchEnabled = false;
                 return false;
             }
+            SyncScopeFlagToGame();
             if (ApplyPatchList(_ammoPatches, enable))
             {
                 AmmoPatchEnabled = enable;
@@ -767,11 +1276,12 @@ namespace ZhCommunityTrainer
 
         public bool SetProductionPatch(bool enable)
         {
-            if (!IsAttached)
+            if (!IsAttached || _productionPatches.Count == 0)
             {
                 ProductionPatchEnabled = false;
                 return false;
             }
+            SyncScopeFlagToGame();
             if (ApplyPatchList(_productionPatches, enable))
             {
                 ProductionPatchEnabled = enable;
@@ -782,13 +1292,12 @@ namespace ZhCommunityTrainer
 
         public bool SetRevealMap(bool enable)
         {
-            if (!IsAttached)
+            if (!IsAttached || _revealPatches.Count == 0)
             {
                 RevealMapEnabled = false;
                 return false;
             }
             bool ok = ApplyPatchList(_revealPatches, enable);
-            SetGlobalShroudFlag(!enable);
             if (ok)
             {
                 RevealMapEnabled = enable;
@@ -808,11 +1317,6 @@ namespace ZhCommunityTrainer
                 {
                     ApplyInfiniteEnergy(player);
                 }
-            }
-
-            if (RevealMapEnabled)
-            {
-                SetGlobalShroudFlag(false);
             }
 
             if (_invincibleObjects.Count > 0)
@@ -933,16 +1437,6 @@ namespace ZhCommunityTrainer
             if (TryReadInt32(expPtr + 0x0C, out curLevel) && curLevel < 3)
             {
                 WriteInt32(expPtr + 0x10, 500000);
-            }
-        }
-
-        private void SetGlobalShroudFlag(bool shroudOn)
-        {
-            if (!IsAttached) return;
-            uint gd;
-            if (TryReadUInt32(Signatures.PtrTheWritableGlobalData, out gd) && IsValidUserPtr(gd))
-            {
-                WriteBytesProtected(gd + 0xA71, new byte[] { shroudOn ? (byte)1 : (byte)0 });
             }
         }
 
@@ -1122,7 +1616,7 @@ namespace ZhCommunityTrainer
             Enabled = true;
             try
             {
-                TryLoadSystemDiang(out _enableStream, out _enablePlayer);
+                TryLoadSystemChime(out _enableStream, out _enablePlayer);
 
                 InitPlayer(
                     new ToneSegment[]
@@ -1146,7 +1640,7 @@ namespace ZhCommunityTrainer
             }
         }
 
-        private static bool TryLoadSystemDiang(out MemoryStream stream, out SoundPlayer player)
+        private static bool TryLoadSystemChime(out MemoryStream stream, out SoundPlayer player)
         {
             stream = null;
             player = null;
@@ -1268,12 +1762,12 @@ namespace ZhCommunityTrainer
 
         public void PlayEnable()
         {
-            PlayDiang();
+            PlayChime();
         }
 
         public void PlayWeaken()
         {
-            PlayDiang();
+            PlayChime();
         }
 
         public void PlayDisable()
@@ -1286,7 +1780,7 @@ namespace ZhCommunityTrainer
             PlaySafe(_warnPlayer);
         }
 
-        private void PlayDiang()
+        private void PlayChime()
         {
             if (!Enabled) return;
             try
@@ -1340,6 +1834,878 @@ namespace ZhCommunityTrainer
         }
     }
 
+    internal enum ThemeMode
+    {
+        Dark = 0,
+        Light = 1,
+        FollowSystem = 2
+    }
+
+    internal sealed class ThemePalette
+    {
+        public bool IsDark;
+        public Color WinBg;
+        public Color WinBorder;
+        public Color Titlebar;
+        public Color Surface;
+        public Color ModuleHeader;
+        public Color Surface2;
+        public Color SurfaceHover;
+        public Color Border;
+        public Color BorderStrong;
+        public Color Text;
+        public Color TextMuted;
+        public Color TextDim;
+        public Color KeyBg;
+        public Color KeyBorder;
+
+        public Color AccentBlue;
+        public Color AccentAmber;
+        public Color AccentEmerald;
+
+        public Color BlueBg;
+        public Color BlueBgHover;
+        public Color BlueBorder;
+        public Color BlueText;
+
+        public Color RedBg;
+        public Color RedBgHover;
+        public Color RedBorder;
+        public Color RedText;
+
+        public Color GoldText;
+
+        public Color GreenBg;
+        public Color GreenBorder;
+        public Color GreenText;
+
+        public Color AmberBg;
+        public Color AmberBorder;
+        public Color AmberText;
+
+        public Color SwitchOff;
+        public Color SwitchOn;
+        public Color SwitchKnob;
+
+        public Color SegBg;
+        public Color TopGradStart;
+        public Color TopGradMid;
+        public Color TopGradEnd;
+
+        public static bool SystemPrefersLight()
+        {
+            try
+            {
+                object val = Registry.GetValue(
+                    @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                    "AppsUseLightTheme",
+                    1);
+                if (val is int)
+                {
+                    return ((int)val) != 0;
+                }
+            }
+            catch
+            {
+            }
+            return false;
+        }
+
+        public static ThemePalette Create(ThemeMode mode)
+        {
+            bool useDark;
+            if (mode == ThemeMode.Dark) useDark = true;
+            else if (mode == ThemeMode.Light) useDark = false;
+            else useDark = !SystemPrefersLight();
+
+            return useDark ? CreateDark() : CreateLight();
+        }
+
+        public static ThemePalette CreateDark()
+        {
+            ThemePalette p = new ThemePalette();
+            p.IsDark = true;
+            p.WinBg = Color.FromArgb(10, 14, 22);
+            p.WinBorder = Color.FromArgb(52, 65, 86);
+            p.Titlebar = Color.FromArgb(15, 21, 32);
+            p.Surface = Color.FromArgb(20, 28, 40);
+            p.ModuleHeader = Color.FromArgb(24, 34, 49);
+            p.Surface2 = Color.FromArgb(27, 38, 54);
+            p.SurfaceHover = Color.FromArgb(36, 50, 71);
+            p.Border = Color.FromArgb(42, 54, 72);
+            p.BorderStrong = Color.FromArgb(62, 78, 102);
+            p.Text = Color.FromArgb(241, 245, 249);
+            p.TextMuted = Color.FromArgb(148, 163, 184);
+            p.TextDim = Color.FromArgb(124, 140, 163);
+            p.KeyBg = Color.FromArgb(11, 16, 24);
+            p.KeyBorder = Color.FromArgb(68, 82, 104);
+
+            p.AccentBlue = Color.FromArgb(56, 189, 248);
+            p.AccentAmber = Color.FromArgb(245, 158, 11);
+            p.AccentEmerald = Color.FromArgb(16, 185, 129);
+
+            p.BlueBg = Color.FromArgb(21, 44, 66);
+            p.BlueBgHover = Color.FromArgb(27, 58, 86);
+            p.BlueBorder = Color.FromArgb(46, 114, 158);
+            p.BlueText = Color.FromArgb(125, 211, 252);
+
+            p.RedBg = Color.FromArgb(52, 24, 38);
+            p.RedBgHover = Color.FromArgb(68, 30, 48);
+            p.RedBorder = Color.FromArgb(142, 52, 76);
+            p.RedText = Color.FromArgb(253, 164, 175);
+
+            p.GoldText = Color.FromArgb(252, 211, 77);
+
+            p.GreenBg = Color.FromArgb(18, 48, 44);
+            p.GreenBorder = Color.FromArgb(32, 110, 86);
+            p.GreenText = Color.FromArgb(110, 231, 183);
+
+            p.AmberBg = Color.FromArgb(52, 40, 20);
+            p.AmberBorder = Color.FromArgb(132, 94, 28);
+            p.AmberText = Color.FromArgb(252, 211, 77);
+
+            p.SwitchOff = Color.FromArgb(44, 56, 75);
+            p.SwitchOn = Color.FromArgb(14, 165, 233);
+            p.SwitchKnob = Color.FromArgb(248, 250, 252);
+
+            p.SegBg = Color.FromArgb(12, 18, 27);
+            p.TopGradStart = Color.FromArgb(56, 189, 248);
+            p.TopGradMid = Color.FromArgb(14, 165, 233);
+            p.TopGradEnd = Color.FromArgb(245, 158, 11);
+            return p;
+        }
+
+        public static ThemePalette CreateLight()
+        {
+            ThemePalette p = new ThemePalette();
+            p.IsDark = false;
+            p.WinBg = Color.FromArgb(233, 239, 246);
+            p.WinBorder = Color.FromArgb(198, 208, 222);
+            p.Titlebar = Color.FromArgb(255, 255, 255);
+            p.Surface = Color.FromArgb(255, 255, 255);
+            p.ModuleHeader = Color.FromArgb(246, 248, 252);
+            p.Surface2 = Color.FromArgb(241, 245, 250);
+            p.SurfaceHover = Color.FromArgb(230, 239, 250);
+            p.Border = Color.FromArgb(218, 225, 234);
+            p.BorderStrong = Color.FromArgb(196, 206, 220);
+            p.Text = Color.FromArgb(15, 23, 42);
+            p.TextMuted = Color.FromArgb(71, 85, 105);
+            p.TextDim = Color.FromArgb(100, 116, 139);
+            p.KeyBg = Color.FromArgb(241, 245, 249);
+            p.KeyBorder = Color.FromArgb(196, 206, 220);
+
+            p.AccentBlue = Color.FromArgb(37, 99, 235);
+            p.AccentAmber = Color.FromArgb(217, 119, 6);
+            p.AccentEmerald = Color.FromArgb(5, 150, 105);
+
+            p.BlueBg = Color.FromArgb(239, 246, 255);
+            p.BlueBgHover = Color.FromArgb(219, 234, 254);
+            p.BlueBorder = Color.FromArgb(164, 198, 246);
+            p.BlueText = Color.FromArgb(29, 78, 216);
+
+            p.RedBg = Color.FromArgb(255, 241, 242);
+            p.RedBgHover = Color.FromArgb(255, 228, 230);
+            p.RedBorder = Color.FromArgb(245, 178, 192);
+            p.RedText = Color.FromArgb(190, 18, 60);
+
+            p.GoldText = Color.FromArgb(180, 83, 9);
+
+            p.GreenBg = Color.FromArgb(236, 253, 245);
+            p.GreenBorder = Color.FromArgb(156, 224, 196);
+            p.GreenText = Color.FromArgb(4, 120, 87);
+
+            p.AmberBg = Color.FromArgb(255, 251, 235);
+            p.AmberBorder = Color.FromArgb(244, 206, 132);
+            p.AmberText = Color.FromArgb(180, 83, 9);
+
+            p.SwitchOff = Color.FromArgb(203, 213, 225);
+            p.SwitchOn = Color.FromArgb(37, 99, 235);
+            p.SwitchKnob = Color.FromArgb(255, 255, 255);
+
+            p.SegBg = Color.FromArgb(226, 232, 240);
+            p.TopGradStart = Color.FromArgb(37, 99, 235);
+            p.TopGradMid = Color.FromArgb(14, 165, 233);
+            p.TopGradEnd = Color.FromArgb(14, 165, 233);
+            return p;
+        }
+    }
+
+    internal static class UiDraw
+    {
+        public static GraphicsPath CreateRoundRect(Rectangle r, int radius)
+        {
+            GraphicsPath path = new GraphicsPath();
+            int d = radius * 2;
+            if (d <= 0)
+            {
+                path.AddRectangle(r);
+                return path;
+            }
+            if (d > r.Width) d = r.Width;
+            if (d > r.Height) d = r.Height;
+            path.AddArc(r.X, r.Y, d, d, 180, 90);
+            path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
+        public static void FillRoundRect(Graphics g, Color fill, Rectangle r, int radius)
+        {
+            using (GraphicsPath path = CreateRoundRect(r, radius))
+            using (SolidBrush br = new SolidBrush(fill))
+            {
+                g.FillPath(br, path);
+            }
+        }
+
+        public static void DrawRoundRect(Graphics g, Color stroke, Rectangle r, int radius, float width)
+        {
+            Rectangle rr = new Rectangle(r.X, r.Y, r.Width - 1, r.Height - 1);
+            using (GraphicsPath path = CreateRoundRect(rr, radius))
+            using (Pen pen = new Pen(stroke, width))
+            {
+                g.DrawPath(pen, path);
+            }
+        }
+
+        public static void DrawKeyCap(Graphics g, ThemePalette pal, Font font, string text, int x, int y, int minW, int h, out int drawnW)
+        {
+            SizeF sz = g.MeasureString(text, font);
+            drawnW = Math.Max(minW, (int)Math.Ceiling(sz.Width) + 12);
+            Rectangle r = new Rectangle(x, y, drawnW, h);
+            FillRoundRect(g, pal.KeyBg, r, 5);
+            DrawRoundRect(g, pal.KeyBorder, r, 5, 1.0f);
+            using (SolidBrush br = new SolidBrush(pal.Text))
+            {
+                StringFormat sf = new StringFormat();
+                sf.Alignment = StringAlignment.Center;
+                sf.LineAlignment = StringAlignment.Center;
+                g.DrawString(text, font, br, new RectangleF(r.X, r.Y - 0.5f, r.Width, r.Height), sf);
+            }
+        }
+
+        public static void DrawSwitch(Graphics g, ThemePalette pal, Rectangle r, bool isOn)
+        {
+            Color track = isOn ? pal.SwitchOn : pal.SwitchOff;
+            FillRoundRect(g, track, r, r.Height / 2);
+            int pad = 3;
+            int knobSz = r.Height - pad * 2;
+            int kx = isOn ? (r.Right - pad - knobSz) : (r.X + pad);
+            Rectangle knobRect = new Rectangle(kx, r.Y + pad, knobSz, knobSz);
+            using (SolidBrush br = new SolidBrush(pal.SwitchKnob))
+            {
+                g.FillEllipse(br, knobRect);
+            }
+        }
+    }
+
+    internal sealed class SegmentedControl : Control
+    {
+        public string[] Items = new string[0];
+        public int SelectedIndex;
+        public ThemePalette Palette;
+        public bool AccentActiveAmber;
+        public Color[] CustomActiveBg;
+        public Color[] CustomActiveFg;
+        public Color[] CustomActiveBorder;
+
+        private int _hoverIdx = -1;
+
+        public event EventHandler SelectedIndexChanged;
+
+        public SegmentedControl()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
+            BackColor = Color.Transparent;
+            Cursor = Cursors.Hand;
+            Font = new Font("Microsoft YaHei UI", 8.0f, FontStyle.Bold);
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            int idx = HitTest(e.X);
+            if (idx != _hoverIdx)
+            {
+                _hoverIdx = idx;
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            _hoverIdx = -1;
+            Invalidate();
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left) return;
+            int idx = HitTest(e.X);
+            if (idx >= 0 && idx < Items.Length && idx != SelectedIndex)
+            {
+                SelectedIndex = idx;
+                Invalidate();
+                if (SelectedIndexChanged != null) SelectedIndexChanged(this, EventArgs.Empty);
+            }
+        }
+
+        private int HitTest(int x)
+        {
+            if (Items == null || Items.Length == 0 || Width <= 0) return -1;
+            int pad = 2;
+            float segW = (Width - pad * 2) / (float)Items.Length;
+            int idx = (int)((x - pad) / segW);
+            if (idx < 0 || idx >= Items.Length) return -1;
+            return idx;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            if (Palette == null || Items == null || Items.Length == 0) return;
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+
+            Rectangle outer = new Rectangle(0, 0, Width, Height);
+            UiDraw.FillRoundRect(g, Palette.SegBg, outer, 7);
+            UiDraw.DrawRoundRect(g, Palette.Border, outer, 7, 1.0f);
+
+            int pad = 2;
+            float segW = (Width - pad * 2) / (float)Items.Length;
+            StringFormat sf = new StringFormat();
+            sf.Alignment = StringAlignment.Center;
+            sf.LineAlignment = StringAlignment.Center;
+
+            for (int i = 0; i < Items.Length; i++)
+            {
+                int sx = pad + (int)Math.Round(i * segW);
+                int ex = pad + (int)Math.Round((i + 1) * segW);
+                Rectangle sr = new Rectangle(sx, pad, Math.Max(1, ex - sx), Height - pad * 2);
+
+                bool selected = (i == SelectedIndex);
+                if (selected)
+                {
+                    Color bg = (CustomActiveBg != null && i < CustomActiveBg.Length)
+                        ? CustomActiveBg[i]
+                        : (AccentActiveAmber && i == 1 ? Palette.AmberBg : Palette.BlueBgHover);
+                    Color bd = (CustomActiveBorder != null && i < CustomActiveBorder.Length)
+                        ? CustomActiveBorder[i]
+                        : (AccentActiveAmber && i == 1 ? Palette.AmberBorder : Palette.BlueBorder);
+                    UiDraw.FillRoundRect(g, bg, sr, 5);
+                    UiDraw.DrawRoundRect(g, bd, sr, 5, 1.0f);
+                }
+                else if (i == _hoverIdx)
+                {
+                    UiDraw.FillRoundRect(g, Palette.SurfaceHover, sr, 5);
+                }
+
+                Color fg = selected
+                    ? ((CustomActiveFg != null && i < CustomActiveFg.Length)
+                        ? CustomActiveFg[i]
+                        : (AccentActiveAmber && i == 1 ? Palette.AmberText : Palette.BlueText))
+                    : Palette.TextDim;
+
+                using (SolidBrush br = new SolidBrush(fg))
+                {
+                    g.DrawString(Items[i], Font, br, sr, sf);
+                }
+            }
+        }
+    }
+
+    internal sealed class CustomCheck : Control
+    {
+        private bool _checked = true;
+        private bool _hover;
+        public ThemePalette Palette;
+
+        public bool Checked
+        {
+            get { return _checked; }
+            set
+            {
+                if (_checked != value)
+                {
+                    _checked = value;
+                    Invalidate();
+                }
+            }
+        }
+
+        public event EventHandler CheckedChanged;
+
+        public CustomCheck()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
+            BackColor = Color.Transparent;
+            Cursor = Cursors.Hand;
+            Font = new Font("Microsoft YaHei UI", 8.25f, FontStyle.Regular);
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            base.OnMouseEnter(e);
+            _hover = true;
+            Invalidate();
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            _hover = false;
+            Invalidate();
+        }
+
+        protected override void OnClick(EventArgs e)
+        {
+            base.OnClick(e);
+            _checked = !_checked;
+            Invalidate();
+            if (CheckedChanged != null) CheckedChanged(this, EventArgs.Empty);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            if (Palette == null) return;
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+
+            int boxSz = 15;
+            int by = (Height - boxSz) / 2;
+            Rectangle box = new Rectangle(0, by, boxSz, boxSz);
+
+            if (_checked)
+            {
+                UiDraw.FillRoundRect(g, Palette.SwitchOn, box, 4);
+                using (Pen pen = new Pen(Color.White, 1.8f))
+                {
+                    pen.StartCap = LineCap.Round;
+                    pen.EndCap = LineCap.Round;
+                    pen.LineJoin = LineJoin.Round;
+                    g.DrawLines(pen, new PointF[]
+                    {
+                        new PointF(box.X + 3.5f, box.Y + 7.8f),
+                        new PointF(box.X + 6.3f, box.Y + 10.6f),
+                        new PointF(box.X + 11.5f, box.Y + 4.4f)
+                    });
+                }
+            }
+            else
+            {
+                UiDraw.FillRoundRect(g, _hover ? Palette.SurfaceHover : Palette.KeyBg, box, 4);
+                UiDraw.DrawRoundRect(g, Palette.BorderStrong, box, 4, 1.0f);
+            }
+
+            using (SolidBrush br = new SolidBrush(Palette.TextMuted))
+            {
+                StringFormat sf = new StringFormat();
+                sf.Alignment = StringAlignment.Near;
+                sf.LineAlignment = StringAlignment.Center;
+                g.DrawString(Text, Font, br, new RectangleF(boxSz + 6, 0, Width - boxSz - 6, Height), sf);
+            }
+        }
+    }
+
+    internal sealed class ActionControl : Control
+    {
+        public Action<Graphics, ThemePalette, Rectangle, bool, bool> PaintHandler;
+        public ThemePalette Palette;
+        private bool _hover;
+        private bool _pressed;
+
+        public ActionControl()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
+            BackColor = Color.Transparent;
+            Cursor = Cursors.Hand;
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            base.OnMouseEnter(e);
+            _hover = true;
+            Invalidate();
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            _hover = false;
+            _pressed = false;
+            Invalidate();
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Left)
+            {
+                _pressed = true;
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (_pressed)
+            {
+                _pressed = false;
+                Invalidate();
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            if (Palette == null || PaintHandler == null) return;
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            e.Graphics.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            PaintHandler(e.Graphics, Palette, new Rectangle(0, 0, Width, Height), _hover, _pressed);
+        }
+    }
+
+    internal sealed class SurfaceBox : Panel
+    {
+        public Action<Graphics, ThemePalette, Rectangle> PaintOverlay;
+        public ThemePalette Palette;
+        public int CornerRadius = 10;
+        public bool UseCardShadowBg = true;
+
+        public SurfaceBox()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            if (Palette == null)
+            {
+                base.OnPaint(e);
+                return;
+            }
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+
+            Rectangle r = new Rectangle(0, 0, Width, Height);
+            UiDraw.FillRoundRect(g, UseCardShadowBg ? Palette.Surface : Palette.Surface2, r, CornerRadius);
+            if (PaintOverlay != null)
+            {
+                PaintOverlay(g, Palette, r);
+            }
+            UiDraw.DrawRoundRect(g, UseCardShadowBg ? Palette.BorderStrong : Palette.Border, r, CornerRadius, 1.0f);
+        }
+    }
+
+    internal sealed class HelpDialogForm : Form
+    {
+        private readonly ThemePalette _pal;
+        private readonly Font _fontBold = new Font("Microsoft YaHei UI", 8.75f, FontStyle.Bold);
+        private readonly Font _fontNorm = new Font("Microsoft YaHei UI", 8.25f, FontStyle.Regular);
+        private readonly Font _fontMono = new Font("Consolas", 8.25f, FontStyle.Bold);
+        private readonly Font _fontTitle = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold);
+
+        public HelpDialogForm(ThemePalette pal)
+        {
+            _pal = pal;
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.CenterParent;
+            ShowInTaskbar = false;
+            AutoScaleMode = AutoScaleMode.Dpi;
+            ClientSize = new Size(556, 678);
+            BackColor = pal.WinBg;
+            KeyPreview = true;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
+
+            KeyDown += delegate(object sender, KeyEventArgs e)
+            {
+                if (e.KeyCode == Keys.Escape) Close();
+            };
+
+            BuildHelpUi();
+        }
+
+        private void BuildHelpUi()
+        {
+            Panel titleBar = new Panel();
+            titleBar.Location = new Point(1, 1);
+            titleBar.Size = new Size(ClientSize.Width - 2, 42);
+            titleBar.BackColor = _pal.Titlebar;
+            titleBar.MouseDown += delegate(object sender, MouseEventArgs e)
+            {
+                if (e.Button == MouseButtons.Left)
+                {
+                    NativeMethods.ReleaseCapture();
+                    NativeMethods.SendMessage(Handle, NativeMethods.WM_NCLBUTTONDOWN, NativeMethods.HTCAPTION, 0);
+                }
+            };
+            titleBar.Paint += delegate(object sender, PaintEventArgs e)
+            {
+                Graphics g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+                using (Pen p = new Pen(_pal.BlueText, 1.5f))
+                {
+                    g.DrawEllipse(p, 14, 14, 14, 14);
+                }
+                using (SolidBrush br = new SolidBrush(_pal.BlueText))
+                {
+                    g.FillEllipse(br, 20, 17, 2, 2);
+                    g.FillRectangle(br, 20, 20, 2, 5);
+                }
+                using (SolidBrush br = new SolidBrush(_pal.Text))
+                {
+                    g.DrawString("使用说明与快捷键速查", _fontTitle, br, 34, 12);
+                }
+                using (SolidBrush brCredit = new SolidBrush(_pal.TextMuted))
+                using (StringFormat sf = new StringFormat())
+                {
+                    sf.Alignment = StringAlignment.Far;
+                    g.DrawString("原作者 by Kayb.S  ·  社区版 mr.chen", _fontNorm, brCredit, titleBar.Width - 46, 13, sf);
+                }
+                using (Pen borderPen = new Pen(_pal.Border))
+                {
+                    g.DrawLine(borderPen, 0, titleBar.Height - 1, titleBar.Width, titleBar.Height - 1);
+                }
+            };
+            Controls.Add(titleBar);
+
+            ActionControl btnX = new ActionControl();
+            btnX.Palette = _pal;
+            btnX.Location = new Point(titleBar.Width - 36, 7);
+            btnX.Size = new Size(28, 28);
+            btnX.PaintHandler = delegate(Graphics g, ThemePalette pal, Rectangle r, bool hover, bool pressed)
+            {
+                if (hover) UiDraw.FillRoundRect(g, pal.RedBg, r, 6);
+                using (Pen pen = new Pen(hover ? pal.RedText : pal.TextMuted, 1.6f))
+                {
+                    g.DrawLine(pen, r.X + 9, r.Y + 9, r.Right - 9, r.Bottom - 9);
+                    g.DrawLine(pen, r.Right - 9, r.Y + 9, r.X + 9, r.Bottom - 9);
+                }
+            };
+            btnX.Click += delegate { Close(); };
+            titleBar.Controls.Add(btnX);
+
+            Panel scroll = new Panel();
+            scroll.Location = new Point(1, 43);
+            scroll.Size = new Size(ClientSize.Width - 2, ClientSize.Height - 94);
+            scroll.BackColor = _pal.WinBg;
+            scroll.AutoScroll = true;
+            Controls.Add(scroll);
+
+            int y = 12;
+            int w = scroll.ClientSize.Width - 28;
+
+            // Section 1: Notice + AOB explanation
+            SurfaceBox infoCard = new SurfaceBox();
+            infoCard.Palette = _pal;
+            infoCard.Location = new Point(14, y);
+            infoCard.Size = new Size(w, 92);
+            infoCard.PaintOverlay = delegate(Graphics g, ThemePalette pal, Rectangle r)
+            {
+                UiDraw.FillRoundRect(g, pal.BlueBg, r, 10);
+                UiDraw.DrawRoundRect(g, pal.BlueBorder, r, 10, 1.0f);
+                using (SolidBrush brTitle = new SolidBrush(pal.BlueText))
+                using (SolidBrush brText = new SolidBrush(pal.Text))
+                {
+                    g.DrawString("运行要求与特性说明", _fontBold, brTitle, 12, 9);
+                    g.DrawString("• 基于 AOB 特征码自动定位，适配开源社区版 generalszh.exe，单文件免运行库。", _fontNorm, brText, 12, 30);
+                    g.DrawString("• 仅限单人战役 / 遭遇战，联机修改内存会触发 CRC 不同步。", _fontNorm, brText, 12, 49);
+                    g.DrawString("• 选中强化/弱化无需双击，左键点选/框选后按热键；退出自动还原代码与迷雾。", _fontNorm, brText, 12, 68);
+                }
+            };
+            scroll.Controls.Add(infoCard);
+            y += 102;
+
+            // Section 2: Main hotkeys
+            Label lblMain = new Label();
+            lblMain.Text = "主功能快捷键（游戏窗口位于前台时响应）";
+            lblMain.Font = _fontBold;
+            lblMain.ForeColor = _pal.Text;
+            lblMain.Location = new Point(14, y);
+            lblMain.Size = new Size(w, 20);
+            scroll.Controls.Add(lblMain);
+            y += 22;
+
+            string[,] mainRows = new string[,]
+            {
+                { "F1", "单位强化（无敌满血 + 无限弹药 + 下次击杀直达三星）" },
+                { "F2", "单位弱化（选中目标降至 1 血并取消无敌）" },
+                { "F3", "快速建设开关（建造建筑秒完成且直接满血）" },
+                { "F4", "弹药不减开关（武器弹药不消耗）" },
+                { "F5", "将军强化（+2亿金钱 + 无限电力 + 五星上将 + 25点数）" },
+                { "F6", "去战争迷雾开关（开局前后均可随时开关，仅影响本机视野）" },
+                { "Shift+F / S", "开启快速建造（出兵与科技秒完成） / 恢复正常建造" },
+                { "Shift+M", "切换生效对象（仅自己 / 全局，作用于 F3、F4 与快速建造）" }
+            };
+
+            int rowH = 26;
+            SurfaceBox mainCard = new SurfaceBox();
+            mainCard.Palette = _pal;
+            mainCard.Location = new Point(14, y);
+            mainCard.Size = new Size(w, rowH * (mainRows.GetLength(0)));
+            mainCard.PaintOverlay = delegate(Graphics g, ThemePalette pal, Rectangle r)
+            {
+                for (int i = 0; i < mainRows.GetLength(0); i++)
+                {
+                    int ry = i * rowH;
+                    if (i > 0)
+                    {
+                        using (Pen p = new Pen(pal.Border)) g.DrawLine(p, 0, ry, r.Width, ry);
+                    }
+                    int drawnW;
+                    UiDraw.DrawKeyCap(g, pal, _fontMono, mainRows[i, 0], 10, ry + 3, 28, 20, out drawnW);
+                    using (SolidBrush br = new SolidBrush(pal.TextMuted))
+                    {
+                        g.DrawString(mainRows[i, 1], _fontNorm, br, 10 + Math.Max(drawnW, 84) + 8, ry + 5);
+                    }
+                }
+            };
+            scroll.Controls.Add(mainCard);
+            y += mainCard.Height + 10;
+
+            // Section 3: Single key hotkeys
+            Label lblSub = new Label();
+            lblSub.Text = "单项微调快捷键（防打字冲突可在主界面右下角关闭）";
+            lblSub.Font = _fontBold;
+            lblSub.ForeColor = _pal.Text;
+            lblSub.Location = new Point(14, y);
+            lblSub.Size = new Size(w, 20);
+            scroll.Controls.Add(lblSub);
+            y += 22;
+
+            string[,] subRows = new string[,]
+            {
+                { "[", "无敌满血", "单位" },
+                { "\\", "无限弹药", "单位" },
+                { "P", "快速升三星", "单位" },
+                { ";", "金钱 +2亿", "资源" },
+                { "'", "无限电力锁定", "资源" },
+                { ",", "晋级五星上将", "军衔" },
+                { ".", "+25 将军升级点数", "军衔" }
+            };
+
+            int colW = (w - 8) / 2;
+            for (int i = 0; i < subRows.GetLength(0); i++)
+            {
+                int col = i % 2;
+                int row = i / 2;
+                bool isLastFull = (i == subRows.GetLength(0) - 1 && (subRows.GetLength(0) % 2) == 1);
+                int cw = isLastFull ? w : colW;
+                int cx = 14 + (isLastFull ? 0 : col * (colW + 8));
+                int cy = y + row * 30;
+                int idx = i;
+
+                SurfaceBox sb = new SurfaceBox();
+                sb.Palette = _pal;
+                sb.CornerRadius = 7;
+                sb.Location = new Point(cx, cy);
+                sb.Size = new Size(cw, 26);
+                sb.PaintOverlay = delegate(Graphics g, ThemePalette pal, Rectangle r)
+                {
+                    int drawnW;
+                    UiDraw.DrawKeyCap(g, pal, _fontMono, subRows[idx, 0], 8, 3, 24, 20, out drawnW);
+                    using (SolidBrush br = new SolidBrush(pal.TextMuted))
+                    {
+                        g.DrawString(subRows[idx, 1], _fontNorm, br, 8 + drawnW + 8, 5);
+                    }
+                    using (SolidBrush brDim = new SolidBrush(pal.TextDim))
+                    {
+                        StringFormat sf = new StringFormat();
+                        sf.Alignment = StringAlignment.Far;
+                        g.DrawString(subRows[idx, 2], _fontNorm, brDim, r.Width - 10, 5, sf);
+                    }
+                };
+                scroll.Controls.Add(sb);
+            }
+            y += ((subRows.GetLength(0) + 1) / 2) * 30 + 6;
+
+            // Section 4: Audio explanation (NO 'diang' wording)
+            Label lblSound = new Label();
+            lblSound.Text = "提示音说明";
+            lblSound.Font = _fontBold;
+            lblSound.ForeColor = _pal.Text;
+            lblSound.Location = new Point(14, y);
+            lblSound.Size = new Size(w, 20);
+            scroll.Controls.Add(lblSound);
+            y += 22;
+
+            string[,] soundCards = new string[,]
+            {
+                { "系统提示音", "开启功能 / 强化与金钱生效" },
+                { "下行双音", "关闭开关 / 清空 / 一键还原" },
+                { "低音提示", "未选中单位或未进入局内" }
+            };
+            int sw = (w - 12) / 3;
+            for (int i = 0; i < 3; i++)
+            {
+                int idx = i;
+                SurfaceBox sc = new SurfaceBox();
+                sc.Palette = _pal;
+                sc.CornerRadius = 8;
+                sc.Location = new Point(14 + i * (sw + 6), y);
+                sc.Size = new Size(sw, 48);
+                sc.PaintOverlay = delegate(Graphics g, ThemePalette pal, Rectangle r)
+                {
+                    Color c = idx == 0 ? pal.GreenText : (idx == 1 ? pal.BlueText : pal.AmberText);
+                    using (SolidBrush brHead = new SolidBrush(c))
+                    using (SolidBrush brSub = new SolidBrush(pal.TextDim))
+                    {
+                        g.DrawString(soundCards[idx, 0], _fontBold, brHead, 8, 7);
+                        g.DrawString(soundCards[idx, 1], new Font("Microsoft YaHei UI", 7.5f), brSub, 8, 25);
+                    }
+                };
+                scroll.Controls.Add(sc);
+            }
+
+            // Footer with "知道了"
+            Panel footer = new Panel();
+            footer.Location = new Point(1, ClientSize.Height - 50);
+            footer.Size = new Size(ClientSize.Width - 2, 49);
+            footer.BackColor = _pal.Titlebar;
+            footer.Paint += delegate(object sender, PaintEventArgs e)
+            {
+                using (Pen p = new Pen(_pal.Border)) e.Graphics.DrawLine(p, 0, 0, footer.Width, 0);
+            };
+            Controls.Add(footer);
+
+            ActionControl btnOk = new ActionControl();
+            btnOk.Palette = _pal;
+            btnOk.Location = new Point(footer.Width - 102, 10);
+            btnOk.Size = new Size(88, 30);
+            btnOk.PaintHandler = delegate(Graphics g, ThemePalette pal, Rectangle r, bool hover, bool pressed)
+            {
+                Color bg = Color.FromArgb(14, 165, 233);
+                if (hover) bg = Color.FromArgb(2, 132, 199);
+                UiDraw.FillRoundRect(g, bg, r, 7);
+                using (SolidBrush br = new SolidBrush(Color.White))
+                {
+                    StringFormat sf = new StringFormat();
+                    sf.Alignment = StringAlignment.Center;
+                    sf.LineAlignment = StringAlignment.Center;
+                    g.DrawString("知道了", _fontBold, br, r, sf);
+                }
+            };
+            btnOk.Click += delegate { Close(); };
+            footer.Controls.Add(btnOk);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            using (Pen pen = new Pen(_pal.BorderStrong))
+            {
+                e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+            }
+        }
+    }
+
     internal sealed class MainForm : Form
     {
         private readonly GameTrainerBackend _backend = new GameTrainerBackend();
@@ -1347,20 +2713,52 @@ namespace ZhCommunityTrainer
         private readonly Timer _timer = new Timer();
         private readonly Dictionary<int, bool> _prevKeys = new Dictionary<int, bool>();
 
-        private Label _lblStatus;
-        private Label _lblLive;
-        private Label _lblMessage;
+        private ThemeMode _themeMode = ThemeMode.FollowSystem;
+        private ThemePalette _pal;
+        private Icon _appIcon;
 
-        private CheckBox _chkFastBuild;
-        private CheckBox _chkAmmoGlobal;
-        private CheckBox _chkRevealMap;
-        private CheckBox _chkFastProduction;
-        private CheckBox _chkLockEnergy;
-        private CheckBox _chkSubHotkeys;
-        private CheckBox _chkSoundFeedback;
+        private Panel _titleBar;
+        private SegmentedControl _segTheme;
+        private SurfaceBox _statusCard;
 
-        private Button _btnClearTracked;
-        private bool _suppressUiEvents;
+        private SurfaceBox _cardUnit;
+        private ActionControl _btnClearTracked;
+
+        private SurfaceBox _cardGen;
+        private ActionControl _btnInfPowerRow;
+
+        private SurfaceBox _cardGlobal;
+        private SegmentedControl _segScope;
+        private ActionControl _rowFastBuild;
+        private ActionControl _rowInfAmmo;
+        private ActionControl _rowRevealMap;
+        private ActionControl _rowFastProd;
+
+        private SurfaceBox _cardBottomRight;
+        private CustomCheck _chkSubHotkeys;
+        private CustomCheck _chkSoundFeedback;
+        private ActionControl _btnRestoreAll;
+
+        private Panel _bottomBar;
+        private string _footerMsg = "提示：仅限单人战役 / 遭遇战（联机将触发 CRC 不同步）";
+        private bool _footerIsWarn;
+
+        private bool _attached;
+        private bool _inMatch;
+        private uint _liveMoney;
+        private int _liveProd;
+        private int _liveCons;
+        private int _liveRank;
+        private int _livePts;
+        private int _liveSel;
+
+        private readonly Font _fTitle = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold);
+        private readonly Font _fHead = new Font("Microsoft YaHei UI", 8.75f, FontStyle.Bold);
+        private readonly Font _fBtnBig = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold);
+        private readonly Font _fBody = new Font("Microsoft YaHei UI", 8.25f, FontStyle.Regular);
+        private readonly Font _fBodyBold = new Font("Microsoft YaHei UI", 8.25f, FontStyle.Bold);
+        private readonly Font _fSub = new Font("Microsoft YaHei UI", 7.75f, FontStyle.Regular);
+        private readonly Font _fMono = new Font("Consolas", 8.25f, FontStyle.Bold);
 
         private const int VK_SHIFT = 0x10;
         private const int VK_F1 = 0x70;
@@ -1370,6 +2768,7 @@ namespace ZhCommunityTrainer
         private const int VK_F5 = 0x74;
         private const int VK_F6 = 0x75;
         private const int VK_F = 0x46;
+        private const int VK_M = 0x4D;
         private const int VK_S = 0x53;
         private const int VK_P = 0x50;
         private const int VK_OEM_4 = 0xDB; // [
@@ -1381,17 +2780,29 @@ namespace ZhCommunityTrainer
 
         public MainForm()
         {
-            Text = "绝命时刻 社区版修改器 (generalszh)";
-            FormBorderStyle = FormBorderStyle.FixedSingle;
+            Text = "绝命时刻 · 社区版修改器";
+            FormBorderStyle = FormBorderStyle.None;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            Font = new Font("Microsoft YaHei UI", 9.0f);
-            BackColor = Color.FromArgb(241, 245, 249);
+            Font = new Font("Microsoft YaHei UI", 8.5f);
             AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new Size(480, 604);
+            ClientSize = new Size(790, 518);
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
 
+            try
+            {
+                _appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+                if (_appIcon != null) Icon = _appIcon;
+            }
+            catch
+            {
+            }
+
+            _pal = ThemePalette.Create(_themeMode);
             BuildUi();
-            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+            ApplyTheme(_themeMode);
+
+            SystemEvents.UserPreferenceChanged += OnSystemPreferenceChanged;
 
             _timer.Interval = 100;
             _timer.Tick += OnTimerTick;
@@ -1400,423 +2811,792 @@ namespace ZhCommunityTrainer
             FormClosing += delegate
             {
                 _timer.Stop();
+                SystemEvents.UserPreferenceChanged -= OnSystemPreferenceChanged;
                 _sound.Dispose();
                 _backend.Dispose();
             };
         }
 
+        private void OnSystemPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
+        {
+            if (_themeMode == ThemeMode.FollowSystem && IsHandleCreated)
+            {
+                BeginInvoke(new MethodInvoker(delegate { ApplyTheme(ThemeMode.FollowSystem); }));
+            }
+        }
+
+        private void BeginWindowDrag(object sender, MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left)
+            {
+                NativeMethods.ReleaseCapture();
+                NativeMethods.SendMessage(Handle, NativeMethods.WM_NCLBUTTONDOWN, NativeMethods.HTCAPTION, 0);
+            }
+        }
+
         private void BuildUi()
         {
-            Panel banner = new Panel();
-            banner.BackColor = Color.FromArgb(22, 37, 62);
-            banner.Dock = DockStyle.Top;
-            banner.Height = 56;
-            Controls.Add(banner);
-
-            Label lblTitle = new Label();
-            lblTitle.Text = "命令与征服：将军 - 绝命时刻 社区版修改器";
-            lblTitle.Font = new Font("Microsoft YaHei UI", 11.0f, FontStyle.Bold);
-            lblTitle.ForeColor = Color.White;
-            lblTitle.Location = new Point(14, 9);
-            lblTitle.AutoSize = true;
-            banner.Controls.Add(lblTitle);
-
-            Label lblSub = new Label();
-            lblSub.Text = "开源社区版 generalszh.exe · AOB 特征码自动定位";
-            lblSub.Font = new Font("Microsoft YaHei UI", 8.25f);
-            lblSub.ForeColor = Color.FromArgb(176, 198, 228);
-            lblSub.Location = new Point(14, 33);
-            lblSub.AutoSize = true;
-            banner.Controls.Add(lblSub);
-
-            Panel cardStatus = CreateCard(14, 64, 452, 50);
-            Controls.Add(cardStatus);
-
-            _lblStatus = new Label();
-            _lblStatus.Text = "状态：等待 generalszh.exe 启动...";
-            _lblStatus.Font = new Font("Microsoft YaHei UI", 9.0f, FontStyle.Bold);
-            _lblStatus.ForeColor = Color.FromArgb(180, 90, 20);
-            _lblStatus.Location = new Point(12, 7);
-            _lblStatus.Size = new Size(428, 18);
-            cardStatus.Controls.Add(_lblStatus);
-
-            _lblLive = new Label();
-            _lblLive.Text = "局内数据：等待进入战役或遭遇战...";
-            _lblLive.Font = new Font("Microsoft YaHei UI", 8.5f);
-            _lblLive.ForeColor = Color.FromArgb(71, 85, 105);
-            _lblLive.Location = new Point(12, 27);
-            _lblLive.Size = new Size(428, 18);
-            cardStatus.Controls.Add(_lblLive);
-
-            Panel cardUnit = CreateCard(14, 122, 452, 108);
-            Controls.Add(cardUnit);
-            AddCardHeader(cardUnit, "单位修改 · 先在游戏内选中单位或建筑");
-
-            _btnClearTracked = CreateFlatButton(
-                "清空追踪 (0)",
-                332, 5, 108, 22,
-                Color.FromArgb(248, 250, 252),
-                Color.FromArgb(206, 214, 226),
-                Color.FromArgb(71, 85, 105),
-                false,
-                delegate
-                {
-                    _backend.ClearTrackedObjects();
-                    SetMessage("已清空单选强化追踪列表。", false);
-                    _sound.PlayDisable();
-                });
-            _btnClearTracked.Font = new Font("Microsoft YaHei UI", 8.0f);
-            cardUnit.Controls.Add(_btnClearTracked);
-
-            Button btnF1 = CreateFlatButton(
-                "F1  单位强化（无敌/弹药/三星）",
-                12, 33, 210, 30,
-                Color.FromArgb(232, 242, 255),
-                Color.FromArgb(147, 190, 245),
-                Color.FromArgb(20, 68, 138),
-                true,
-                delegate { TriggerF1(); });
-            cardUnit.Controls.Add(btnF1);
-
-            Button btnF2 = CreateFlatButton(
-                "F2  单位弱化（降至 1 血）",
-                230, 33, 210, 30,
-                Color.FromArgb(254, 240, 242),
-                Color.FromArgb(242, 178, 186),
-                Color.FromArgb(153, 35, 52),
-                true,
-                delegate { TriggerF2(); });
-            cardUnit.Controls.Add(btnF2);
-
-            Color neutralBack = Color.FromArgb(248, 250, 252);
-            Color neutralBorder = Color.FromArgb(206, 214, 226);
-            Color neutralFore = Color.FromArgb(30, 41, 59);
-
-            Button bInv = CreateFlatButton(
-                "[  无敌满血",
-                12, 70, 138, 26,
-                neutralBack, neutralBorder, neutralFore, false,
-                delegate
-                {
-                    int cnt = _backend.StrengthenSelected(true, false, false);
-                    SetMessage(cnt > 0 ? string.Format("[ 选中 {0} 个单位已开启无敌满血", cnt) : "当前未选中单位", cnt == 0);
-                    if (cnt > 0) _sound.PlayEnable();
-                    else _sound.PlayWarn();
-                });
-            cardUnit.Controls.Add(bInv);
-
-            Button bAmmo = CreateFlatButton(
-                "\\  无限弹药",
-                157, 70, 138, 26,
-                neutralBack, neutralBorder, neutralFore, false,
-                delegate
-                {
-                    int cnt = _backend.StrengthenSelected(false, true, false);
-                    SetMessage(cnt > 0 ? string.Format("\\ 选中 {0} 个单位已开启无限弹药", cnt) : "当前未选中单位", cnt == 0);
-                    if (cnt > 0) _sound.PlayEnable();
-                    else _sound.PlayWarn();
-                });
-            cardUnit.Controls.Add(bAmmo);
-
-            Button bRank = CreateFlatButton(
-                "P  快速升三星",
-                302, 70, 138, 26,
-                neutralBack, neutralBorder, neutralFore, false,
-                delegate
-                {
-                    int cnt = _backend.StrengthenSelected(false, false, true);
-                    SetMessage(cnt > 0 ? string.Format("P 选中 {0} 个单位已设为下击杀升三星", cnt) : "当前未选中单位", cnt == 0);
-                    if (cnt > 0) _sound.PlayEnable();
-                    else _sound.PlayWarn();
-                });
-            cardUnit.Controls.Add(bRank);
-
-            Panel cardGen = CreateCard(14, 238, 452, 108);
-            Controls.Add(cardGen);
-            AddCardHeader(cardGen, "将军与资源 · 进入局内后生效");
-
-            Button btnF5 = CreateFlatButton(
-                "F5  将军一键强化（+2亿金钱 · 无限电力 · 五星上将 · +25点数）",
-                12, 33, 428, 30,
-                Color.FromArgb(232, 248, 240),
-                Color.FromArgb(134, 212, 173),
-                Color.FromArgb(18, 102, 62),
-                true,
-                delegate { TriggerF5(); });
-            cardGen.Controls.Add(btnF5);
-
-            Button bMoney = CreateFlatButton(
-                ";  金钱 +2亿",
-                12, 70, 138, 26,
-                neutralBack, neutralBorder, neutralFore, false,
-                delegate { TriggerAddMoney(); });
-            cardGen.Controls.Add(bMoney);
-
-            Button bFiveStar = CreateFlatButton(
-                ",  晋级五星上将",
-                157, 70, 138, 26,
-                neutralBack, neutralBorder, neutralFore, false,
-                delegate
-                {
-                    bool ok = _backend.SetMaxGeneralSkillPoints();
-                    SetMessage(ok ? ", 已填满将军经验，下一次建兵或击杀即升五星" : "操作失败：请先进入一局游戏。", !ok);
-                    if (ok) _sound.PlayEnable();
-                    else _sound.PlayWarn();
-                });
-            cardGen.Controls.Add(bFiveStar);
-
-            Button bGenPts = CreateFlatButton(
-                ".  将军点数 +25",
-                302, 70, 138, 26,
-                neutralBack, neutralBorder, neutralFore, false,
-                delegate
-                {
-                    bool ok = _backend.AddGeneralPurchasePoints(25);
-                    SetMessage(ok ? ". 已增加 25 将军升级点数" : "操作失败：请先进入一局游戏。", !ok);
-                    if (ok) _sound.PlayEnable();
-                    else _sound.PlayWarn();
-                });
-            cardGen.Controls.Add(bGenPts);
-
-            Panel cardSwitch = CreateCard(14, 354, 452, 152);
-            Controls.Add(cardSwitch);
-            AddCardHeader(cardSwitch, "全局开关 · 勾选生效，取消即还原");
-
-            _chkFastBuild = AddSwitchRow(cardSwitch, "F3", "快速建设（建筑秒建且满血）", 32, delegate
+            // Top 3px accent stripe + custom titlebar (y=3..45)
+            _titleBar = new Panel();
+            _titleBar.Location = new Point(1, 3);
+            _titleBar.Size = new Size(ClientSize.Width - 2, 42);
+            _titleBar.MouseDown += BeginWindowDrag;
+            _titleBar.Paint += delegate(object sender, PaintEventArgs e)
             {
-                if (_suppressUiEvents) return;
-                if (!_backend.SetFastBuild(_chkFastBuild.Checked))
+                Graphics g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+
+                // Icon box
+                Rectangle iconBox = new Rectangle(13, 8, 26, 26);
+                UiDraw.FillRoundRect(g, _pal.BlueBg, iconBox, 7);
+                UiDraw.DrawRoundRect(g, _pal.BlueBorder, iconBox, 7, 1.0f);
+                if (_appIcon != null)
                 {
-                    SyncCheckBoxes();
-                    SetMessage("F3 快速建设操作失败：尚未附加游戏。", true);
+                    g.DrawIcon(_appIcon, new Rectangle(17, 12, 18, 18));
+                }
+
+                // Title text
+                using (SolidBrush br = new SolidBrush(_pal.Text))
+                {
+                    g.DrawString("绝命时刻 · 社区版修改器", _fTitle, br, 46, 12);
+                }
+
+                // Process pill badge ("generalszh.exe") - NO "AOB 自动定位" pill here
+                Rectangle badge = new Rectangle(216, 10, 106, 22);
+                UiDraw.FillRoundRect(g, _pal.Surface2, badge, 5);
+                UiDraw.DrawRoundRect(g, _pal.Border, badge, 5, 1.0f);
+                using (SolidBrush brMut = new SolidBrush(_pal.TextMuted))
+                {
+                    StringFormat sf = new StringFormat();
+                    sf.Alignment = StringAlignment.Center;
+                    sf.LineAlignment = StringAlignment.Center;
+                    g.DrawString("generalszh.exe", _fMono, brMut, badge, sf);
+                }
+
+                using (Pen borderPen = new Pen(_pal.Border))
+                {
+                    g.DrawLine(borderPen, 0, _titleBar.Height - 1, _titleBar.Width, _titleBar.Height - 1);
+                }
+            };
+            Controls.Add(_titleBar);
+
+            // Theme selector inside titlebar, slightly right of title/process badge (暗色 | 亮色 | 跟随系统)
+            _segTheme = new SegmentedControl();
+            _segTheme.Items = new string[] { "暗色", "亮色", "跟随系统" };
+            _segTheme.SelectedIndex = 2; // 跟随系统 default
+            _segTheme.Location = new Point(416, 8);
+            _segTheme.Size = new Size(192, 26);
+            _segTheme.SelectedIndexChanged += delegate
+            {
+                if (_segTheme.SelectedIndex == 0) ApplyTheme(ThemeMode.Dark);
+                else if (_segTheme.SelectedIndex == 1) ApplyTheme(ThemeMode.Light);
+                else ApplyTheme(ThemeMode.FollowSystem);
+            };
+            _titleBar.Controls.Add(_segTheme);
+
+            // Titlebar window buttons: ?, -, x
+            ActionControl btnHelpTop = new ActionControl();
+            btnHelpTop.Location = new Point(_titleBar.Width - 102, 7);
+            btnHelpTop.Size = new Size(28, 28);
+            btnHelpTop.PaintHandler = delegate(Graphics g, ThemePalette pal, Rectangle r, bool hover, bool pressed)
+            {
+                if (hover) UiDraw.FillRoundRect(g, pal.SurfaceHover, r, 6);
+                using (Pen p = new Pen(hover ? pal.Text : pal.TextMuted, 1.4f))
+                {
+                    g.DrawEllipse(p, r.X + 7, r.Y + 7, 14, 14);
+                }
+                using (SolidBrush br = new SolidBrush(hover ? pal.Text : pal.TextMuted))
+                {
+                    StringFormat sf = new StringFormat();
+                    sf.Alignment = StringAlignment.Center;
+                    sf.LineAlignment = StringAlignment.Center;
+                    g.DrawString("?", new Font("Segoe UI", 8.5f, FontStyle.Bold), br, r, sf);
+                }
+            };
+            btnHelpTop.Click += delegate { ShowHelpDialog(); };
+            _titleBar.Controls.Add(btnHelpTop);
+
+            ActionControl btnMin = new ActionControl();
+            btnMin.Location = new Point(_titleBar.Width - 69, 7);
+            btnMin.Size = new Size(28, 28);
+            btnMin.PaintHandler = delegate(Graphics g, ThemePalette pal, Rectangle r, bool hover, bool pressed)
+            {
+                if (hover) UiDraw.FillRoundRect(g, pal.SurfaceHover, r, 6);
+                using (Pen p = new Pen(hover ? pal.Text : pal.TextMuted, 1.6f))
+                {
+                    g.DrawLine(p, r.X + 9, r.Y + 14, r.Right - 9, r.Y + 14);
+                }
+            };
+            btnMin.Click += delegate { WindowState = FormWindowState.Minimized; };
+            _titleBar.Controls.Add(btnMin);
+
+            ActionControl btnClose = new ActionControl();
+            btnClose.Location = new Point(_titleBar.Width - 36, 7);
+            btnClose.Size = new Size(28, 28);
+            btnClose.PaintHandler = delegate(Graphics g, ThemePalette pal, Rectangle r, bool hover, bool pressed)
+            {
+                if (hover) UiDraw.FillRoundRect(g, pal.RedBg, r, 6);
+                using (Pen p = new Pen(hover ? pal.RedText : pal.TextMuted, 1.6f))
+                {
+                    g.DrawLine(p, r.X + 9, r.Y + 9, r.Right - 9, r.Bottom - 9);
+                    g.DrawLine(p, r.Right - 9, r.Y + 9, r.X + 9, r.Bottom - 9);
+                }
+            };
+            btnClose.Click += delegate { Close(); };
+            _titleBar.Controls.Add(btnClose);
+
+            // Top Status Ribbon (y=55, h=40)
+            _statusCard = new SurfaceBox();
+            _statusCard.Location = new Point(14, 55);
+            _statusCard.Size = new Size(762, 40);
+            _statusCard.PaintOverlay = PaintStatusCard;
+            Controls.Add(_statusCard);
+
+            // LEFT COLUMN (x=14, w=434)
+            // Card 1: 单位修改 (y=106, h=152)
+            _cardUnit = new SurfaceBox();
+            _cardUnit.Location = new Point(14, 106);
+            _cardUnit.Size = new Size(434, 152);
+            _cardUnit.PaintOverlay = delegate(Graphics g, ThemePalette pal, Rectangle r)
+            {
+                DrawModuleHeader(g, pal, r, pal.AccentBlue, "单位修改", "左键选中 / 框选");
+            };
+            Controls.Add(_cardUnit);
+
+            _btnClearTracked = new ActionControl();
+            _btnClearTracked.Location = new Point(312, 6);
+            _btnClearTracked.Size = new Size(110, 22);
+            _btnClearTracked.PaintHandler = delegate(Graphics g, ThemePalette pal, Rectangle r, bool hover, bool pressed)
+            {
+                UiDraw.FillRoundRect(g, hover ? pal.SurfaceHover : pal.Surface2, r, 6);
+                UiDraw.DrawRoundRect(g, pal.Border, r, 6, 1.0f);
+                int total = _backend.InvincibleCount + _backend.AmmoTrackedCount;
+                string txt = string.Format("追踪 {0} · 清空", total);
+                using (SolidBrush br = new SolidBrush(pal.TextMuted))
+                {
+                    StringFormat sf = new StringFormat();
+                    sf.Alignment = StringAlignment.Center;
+                    sf.LineAlignment = StringAlignment.Center;
+                    g.DrawString(txt, _fSub, br, r, sf);
+                }
+            };
+            _btnClearTracked.Click += delegate
+            {
+                if (!_backend.IsAttached)
+                {
+                    SetMessage("操作失败：尚未附加 generalszh.exe。", true);
                     _sound.PlayWarn();
+                    return;
                 }
-                else
-                {
-                    SetMessage(_chkFastBuild.Checked ? "F3 快速建设：已开启" : "F3 快速建设：已关闭", false);
-                    if (_chkFastBuild.Checked) _sound.PlayEnable();
-                    else _sound.PlayDisable();
-                }
-            });
+                _backend.ClearTrackedObjects();
+                SetMessage("已清空单选强化追踪列表。", false);
+                _sound.PlayDisable();
+                _btnClearTracked.Invalidate();
+            };
+            _cardUnit.Controls.Add(_btnClearTracked);
 
-            _chkAmmoGlobal = AddSwitchRow(cardSwitch, "F4", "弹药不减（全局武器弹药不消耗）", 55, delegate
+            ActionControl btnF1 = new ActionControl();
+            btnF1.Location = new Point(12, 44);
+            btnF1.Size = new Size(201, 56);
+            btnF1.PaintHandler = delegate(Graphics g, ThemePalette pal, Rectangle r, bool hover, bool pressed)
             {
-                if (_suppressUiEvents) return;
-                if (!_backend.SetAmmoPatch(_chkAmmoGlobal.Checked))
+                UiDraw.FillRoundRect(g, hover ? pal.BlueBgHover : pal.BlueBg, r, 10);
+                UiDraw.DrawRoundRect(g, pal.BlueBorder, r, 10, 1.0f);
+                int kw;
+                UiDraw.DrawKeyCap(g, pal, _fMono, "F1", 12, 10, 26, 20, out kw);
+                using (SolidBrush brT = new SolidBrush(pal.BlueText))
+                using (SolidBrush brS = new SolidBrush(pal.TextMuted))
                 {
-                    SyncCheckBoxes();
-                    SetMessage("F4 弹药不减操作失败：尚未附加游戏。", true);
-                    _sound.PlayWarn();
+                    g.DrawString("单位强化", _fBtnBig, brT, 12 + kw + 8, 10);
+                    g.DrawString("无敌 · 弹药 · 升三星", _fSub, brS, 12, 35);
                 }
-                else
+                // Shield + icon
+                using (Pen p = new Pen(pal.BlueText, 1.5f))
                 {
-                    SetMessage(_chkAmmoGlobal.Checked ? "F4 全局弹药不减：已开启" : "F4 全局弹药不减：已关闭", false);
-                    if (_chkAmmoGlobal.Checked) _sound.PlayEnable();
-                    else _sound.PlayDisable();
+                    int ix = r.Right - 24;
+                    int iy = 18;
+                    g.DrawPolygon(p, new Point[]
+                    {
+                        new Point(ix + 7, iy),
+                        new Point(ix + 14, iy + 3),
+                        new Point(ix + 13, iy + 11),
+                        new Point(ix + 7, iy + 16),
+                        new Point(ix + 1, iy + 11),
+                        new Point(ix, iy + 3)
+                    });
+                    g.DrawLine(p, ix + 7, iy + 5, ix + 7, iy + 11);
+                    g.DrawLine(p, ix + 4, iy + 8, ix + 10, iy + 8);
                 }
-            });
+            };
+            btnF1.Click += delegate { TriggerF1(); };
+            _cardUnit.Controls.Add(btnF1);
 
-            _chkRevealMap = AddSwitchRow(cardSwitch, "F6", "去战争迷雾（全图视野随时开关）", 78, delegate
+            ActionControl btnF2 = new ActionControl();
+            btnF2.Location = new Point(221, 44);
+            btnF2.Size = new Size(201, 56);
+            btnF2.PaintHandler = delegate(Graphics g, ThemePalette pal, Rectangle r, bool hover, bool pressed)
             {
-                if (_suppressUiEvents) return;
-                if (!_backend.SetRevealMap(_chkRevealMap.Checked))
+                UiDraw.FillRoundRect(g, hover ? pal.RedBgHover : pal.RedBg, r, 10);
+                UiDraw.DrawRoundRect(g, pal.RedBorder, r, 10, 1.0f);
+                int kw;
+                UiDraw.DrawKeyCap(g, pal, _fMono, "F2", 12, 10, 26, 20, out kw);
+                using (SolidBrush brT = new SolidBrush(pal.RedText))
+                using (SolidBrush brS = new SolidBrush(pal.TextMuted))
                 {
-                    SyncCheckBoxes();
-                    SetMessage("F6 去战争迷雾操作失败：尚未附加游戏。", true);
-                    _sound.PlayWarn();
+                    g.DrawString("单位弱化", _fBtnBig, brT, 12 + kw + 8, 10);
+                    g.DrawString("选中目标降至 1 血", _fSub, brS, 12, 35);
                 }
-                else
+                // Crosshair icon
+                using (Pen p = new Pen(pal.RedText, 1.5f))
                 {
-                    SetMessage(_chkRevealMap.Checked ? "F6 去战争迷雾：已开启" : "F6 去战争迷雾：已关闭", false);
-                    if (_chkRevealMap.Checked) _sound.PlayEnable();
-                    else _sound.PlayDisable();
+                    int cx = r.Right - 17;
+                    int cy = 26;
+                    g.DrawEllipse(p, cx - 7, cy - 7, 14, 14);
+                    g.DrawLine(p, cx, cy - 9, cx, cy - 4);
+                    g.DrawLine(p, cx, cy + 4, cx, cy + 9);
+                    g.DrawLine(p, cx - 9, cy, cx - 4, cy);
+                    g.DrawLine(p, cx + 4, cy, cx + 9, cy);
                 }
-            });
+            };
+            btnF2.Click += delegate { TriggerF2(); };
+            _cardUnit.Controls.Add(btnF2);
 
-            _chkFastProduction = AddSwitchRow(cardSwitch, "Shift+F/S", "快速建造（出兵与科技升级秒完成）", 101, delegate
+            AddSingleUnitChip("[", "无敌满血", 12, 110, 131, delegate
             {
-                if (_suppressUiEvents) return;
-                if (!_backend.SetProductionPatch(_chkFastProduction.Checked))
-                {
-                    SyncCheckBoxes();
-                    SetMessage("快速建造操作失败：尚未附加游戏。", true);
-                    _sound.PlayWarn();
-                }
-                else
-                {
-                    SetMessage(_chkFastProduction.Checked ? "Shift+F 快速建造：已开启" : "Shift+S 正常建造：已恢复", false);
-                    if (_chkFastProduction.Checked) _sound.PlayEnable();
-                    else _sound.PlayDisable();
-                }
+                if (!EnsureSubHotkeyEnabledForClick()) return;
+                TriggerSingleUnit(true, false, false, "[", "无敌满血");
             });
 
-            _chkLockEnergy = AddSwitchRow(cardSwitch, "'", "锁定无限电力（电力恒定 +9999）", 124, delegate
+            AddSingleUnitChip("\\", "无限弹药", 151, 110, 131, delegate
             {
-                if (_suppressUiEvents) return;
-                _backend.LockEnergy = _chkLockEnergy.Checked;
-                SetMessage(_chkLockEnergy.Checked ? "' 已开启锁定无限电力" : "' 已取消锁定电力", false);
-                if (_chkLockEnergy.Checked) _sound.PlayEnable();
-                else _sound.PlayDisable();
+                if (!EnsureSubHotkeyEnabledForClick()) return;
+                TriggerSingleUnit(false, true, false, "\\", "无限弹药");
             });
 
-            _chkSubHotkeys = new CheckBox();
-            _chkSubHotkeys.Text = "启用单键子热键 ([ \\ P ; ' , .)";
-            _chkSubHotkeys.ForeColor = Color.FromArgb(51, 65, 85);
+            AddSingleUnitChip("P", "快速升三星", 290, 110, 132, delegate
+            {
+                if (!EnsureSubHotkeyEnabledForClick()) return;
+                TriggerSingleUnit(false, false, true, "P", "下次击杀升三星");
+            });
+
+            // Card 2: 将军与资源 (y=268, h=214 -> bottom=482)
+            _cardGen = new SurfaceBox();
+            _cardGen.Location = new Point(14, 268);
+            _cardGen.Size = new Size(434, 214);
+            _cardGen.PaintOverlay = delegate(Graphics g, ThemePalette pal, Rectangle r)
+            {
+                DrawModuleHeader(g, pal, r, pal.AccentAmber, "将军与资源", null, "进入局内后生效");
+            };
+            Controls.Add(_cardGen);
+
+            // F5 Neutral Hero Card
+            ActionControl btnF5 = new ActionControl();
+            btnF5.Location = new Point(12, 44);
+            btnF5.Size = new Size(410, 58);
+            btnF5.PaintHandler = delegate(Graphics g, ThemePalette pal, Rectangle r, bool hover, bool pressed)
+            {
+                UiDraw.FillRoundRect(g, hover ? pal.SurfaceHover : pal.Surface2, r, 10);
+                UiDraw.DrawRoundRect(g, pal.BorderStrong, r, 10, 1.0f);
+                int kw;
+                UiDraw.DrawKeyCap(g, pal, _fMono, "F5", 12, 7, 26, 20, out kw);
+                using (SolidBrush br = new SolidBrush(pal.Text))
+                {
+                    g.DrawString("将军一键强化", _fBtnBig, br, 12 + kw + 8, 7);
+                }
+
+                string[] tags = new string[] { "+2亿金钱", "无限电力", "五星上将", "+25点数" };
+                int tx = 12;
+                for (int i = 0; i < tags.Length; i++)
+                {
+                    SizeF sz = g.MeasureString(tags[i], _fSub);
+                    int tw = (int)Math.Ceiling(sz.Width) + 12;
+                    Rectangle tr = new Rectangle(tx, 32, tw, 19);
+                    UiDraw.FillRoundRect(g, pal.Surface, tr, 5);
+                    UiDraw.DrawRoundRect(g, pal.Border, tr, 5, 1.0f);
+                    using (SolidBrush brTag = new SolidBrush(pal.TextMuted))
+                    {
+                        StringFormat sf = new StringFormat();
+                        sf.Alignment = StringAlignment.Center;
+                        sf.LineAlignment = StringAlignment.Center;
+                        g.DrawString(tags[i], _fSub, brTag, tr, sf);
+                    }
+                    tx += tw + 6;
+                }
+            };
+            btnF5.Click += delegate { TriggerF5(); };
+            _cardGen.Controls.Add(btnF5);
+
+            // Split Subpanels: 资源 & 军衔
+            SurfaceBox subRes = new SurfaceBox();
+            subRes.UseCardShadowBg = false;
+            subRes.CornerRadius = 10;
+            subRes.Location = new Point(12, 112);
+            subRes.Size = new Size(200, 92);
+            subRes.PaintOverlay = delegate(Graphics g, ThemePalette pal, Rectangle r)
+            {
+                using (SolidBrush br = new SolidBrush(pal.Text))
+                using (SolidBrush brDim = new SolidBrush(pal.TextDim))
+                {
+                    g.DrawString("资源", _fBodyBold, br, 10, 6);
+                    StringFormat sf = new StringFormat();
+                    sf.Alignment = StringAlignment.Far;
+                    g.DrawString("金钱 / 电力", _fSub, brDim, r.Width - 10, 7, sf);
+                }
+            };
+            _cardGen.Controls.Add(subRes);
+
+            AddSplitSubButton(subRes, ";", "金钱 +2亿", "单次", 8, 27, 184, delegate
+            {
+                if (!EnsureSubHotkeyEnabledForClick()) return;
+                TriggerAddMoney();
+            });
+
+            _btnInfPowerRow = new ActionControl();
+            _btnInfPowerRow.Location = new Point(8, 58);
+            _btnInfPowerRow.Size = new Size(184, 27);
+            _btnInfPowerRow.PaintHandler = delegate(Graphics g, ThemePalette pal, Rectangle r, bool hover, bool pressed)
+            {
+                UiDraw.FillRoundRect(g, hover ? pal.SurfaceHover : pal.Surface, r, 7);
+                UiDraw.DrawRoundRect(g, hover ? pal.BorderStrong : pal.Border, r, 7, 1.0f);
+                int kw;
+                UiDraw.DrawKeyCap(g, pal, _fMono, "'", 7, 4, 22, 19, out kw);
+                using (SolidBrush br = new SolidBrush(pal.Text))
+                {
+                    g.DrawString("无限电力", _fBody, br, 7 + kw + 7, 5);
+                }
+                UiDraw.DrawSwitch(g, pal, new Rectangle(r.Width - 42, 4, 34, 19), _backend.LockEnergy);
+            };
+            _btnInfPowerRow.Click += delegate
+            {
+                if (!EnsureSubHotkeyEnabledForClick()) return;
+                ToggleLockEnergy();
+            };
+            subRes.Controls.Add(_btnInfPowerRow);
+
+            SurfaceBox subRank = new SurfaceBox();
+            subRank.UseCardShadowBg = false;
+            subRank.CornerRadius = 10;
+            subRank.Location = new Point(222, 112);
+            subRank.Size = new Size(200, 92);
+            subRank.PaintOverlay = delegate(Graphics g, ThemePalette pal, Rectangle r)
+            {
+                using (SolidBrush br = new SolidBrush(pal.Text))
+                using (SolidBrush brDim = new SolidBrush(pal.TextDim))
+                {
+                    g.DrawString("军衔", _fBodyBold, br, 10, 6);
+                    StringFormat sf = new StringFormat();
+                    sf.Alignment = StringAlignment.Far;
+                    g.DrawString("上将 / 点数", _fSub, brDim, r.Width - 10, 7, sf);
+                }
+            };
+            _cardGen.Controls.Add(subRank);
+
+            AddSplitSubButton(subRank, ",", "晋级五星上将", null, 8, 27, 184, delegate
+            {
+                if (!EnsureSubHotkeyEnabledForClick()) return;
+                TriggerFiveStar();
+            });
+
+            AddSplitSubButton(subRank, ".", "将军点数 +25", null, 8, 58, 184, delegate
+            {
+                if (!EnsureSubHotkeyEnabledForClick()) return;
+                TriggerGeneralPoints();
+            });
+
+            // RIGHT COLUMN (x=460, w=316)
+            // Top Card: 全局开关 (y=106, h=286 -> pulled up, NO bottom footer!)
+            _cardGlobal = new SurfaceBox();
+            _cardGlobal.Location = new Point(460, 106);
+            _cardGlobal.Size = new Size(316, 286);
+            _cardGlobal.PaintOverlay = delegate(Graphics g, ThemePalette pal, Rectangle r)
+            {
+                DrawModuleHeader(g, pal, r, pal.AccentEmerald, "全局开关", null, "开启生效 · 关闭还原");
+                // Scope sub-bar background (y=41, h=34)
+                Rectangle scopeBox = new Rectangle(10, 41, r.Width - 20, 34);
+                UiDraw.FillRoundRect(g, pal.Surface2, scopeBox, 8);
+                UiDraw.DrawRoundRect(g, pal.Border, scopeBox, 8, 1.0f);
+
+                int kw;
+                UiDraw.DrawKeyCap(g, pal, _fMono, "Shift+M", scopeBox.X + 8, scopeBox.Y + 7, 56, 20, out kw);
+                using (SolidBrush br = new SolidBrush(pal.TextMuted))
+                {
+                    g.DrawString("生效对象", _fBodyBold, br, scopeBox.X + 8 + kw + 8, scopeBox.Y + 9);
+                }
+
+                // Divider below scope bar
+                using (Pen pen = new Pen(pal.Border))
+                {
+                    g.DrawLine(pen, 0, 82, r.Width, 82);
+                    g.DrawLine(pen, 0, 132, r.Width, 132);
+                    g.DrawLine(pen, 0, 182, r.Width, 182);
+                    g.DrawLine(pen, 0, 232, r.Width, 232);
+                }
+            };
+            Controls.Add(_cardGlobal);
+
+            _segScope = new SegmentedControl();
+            _segScope.Items = new string[] { "仅自己", "全局" };
+            _segScope.SelectedIndex = 0; // 仅自己 default
+            _segScope.AccentActiveAmber = true;
+            _segScope.Location = new Point(198, 45);
+            _segScope.Size = new Size(100, 26);
+            _segScope.SelectedIndexChanged += delegate
+            {
+                bool selfOnly = (_segScope.SelectedIndex == 0);
+                _backend.SelfOnlyScope = selfOnly;
+                SetMessage(selfOnly
+                    ? "Shift+M 生效对象：仅自己（作用于 F3 / F4 / 快速建造）"
+                    : "Shift+M 生效对象：全局（含电脑玩家，F6 迷雾仅影响本机）", false);
+                _sound.PlayEnable();
+            };
+            _cardGlobal.Controls.Add(_segScope);
+
+            _rowFastBuild = AddGlobalSwitchRow("F3", "快速建设", "建筑秒建且直接满血", 83,
+                delegate { return _backend.FastBuildEnabled; },
+                delegate { ToggleFastBuild(); });
+
+            _rowInfAmmo = AddGlobalSwitchRow("F4", "弹药不减", "武器弹药不消耗", 133,
+                delegate { return _backend.AmmoPatchEnabled; },
+                delegate { ToggleAmmoPatch(); });
+
+            _rowRevealMap = AddGlobalSwitchRow("F6", "去战争迷雾", "全图视野随时开关", 183,
+                delegate { return _backend.RevealMapEnabled; },
+                delegate { ToggleRevealMap(); });
+
+            _rowFastProd = AddGlobalSwitchRow("Shift+F/S", "快速建造", "出兵与科技升级秒完成", 233,
+                delegate { return _backend.ProductionPatchEnabled; },
+                delegate { ToggleProductionPatch(); });
+
+            // Bottom-Right Gap Controls Card (x=460, y=402, w=316, h=80 -> flush with bottom 482)
+            _cardBottomRight = new SurfaceBox();
+            _cardBottomRight.Location = new Point(460, 402);
+            _cardBottomRight.Size = new Size(316, 80);
+            Controls.Add(_cardBottomRight);
+
+            _chkSubHotkeys = new CustomCheck();
+            _chkSubHotkeys.Text = "单键热键 [\\P;',.]";
             _chkSubHotkeys.Checked = true;
-            _chkSubHotkeys.Location = new Point(16, 514);
-            _chkSubHotkeys.Size = new Size(256, 22);
-            Controls.Add(_chkSubHotkeys);
+            _chkSubHotkeys.Location = new Point(12, 10);
+            _chkSubHotkeys.Size = new Size(168, 22);
+            _chkSubHotkeys.CheckedChanged += delegate
+            {
+                SetMessage(_chkSubHotkeys.Checked ? "已启用单键子热键" : "已关闭单键子热键（防止聊天打字误触）", false);
+                if (_chkSubHotkeys.Checked) _sound.PlayEnable(); else _sound.PlayDisable();
+            };
+            _cardBottomRight.Controls.Add(_chkSubHotkeys);
 
-            _chkSoundFeedback = new CheckBox();
-            _chkSoundFeedback.Text = "启用操作生效提示音";
-            _chkSoundFeedback.ForeColor = Color.FromArgb(51, 65, 85);
+            _chkSoundFeedback = new CustomCheck();
+            _chkSoundFeedback.Text = "操作提示音";
             _chkSoundFeedback.Checked = true;
-            _chkSoundFeedback.Location = new Point(282, 514);
-            _chkSoundFeedback.Size = new Size(184, 22);
+            _chkSoundFeedback.Location = new Point(188, 10);
+            _chkSoundFeedback.Size = new Size(116, 22);
             _chkSoundFeedback.CheckedChanged += delegate
             {
                 _sound.Enabled = _chkSoundFeedback.Checked;
-                if (_chkSoundFeedback.Checked)
-                {
-                    _sound.PlayEnable();
-                }
+                SetMessage(_sound.Enabled ? "已启用操作提示音" : "已关闭操作提示音", false);
+                if (_sound.Enabled) _sound.PlayEnable();
             };
-            Controls.Add(_chkSoundFeedback);
+            _cardBottomRight.Controls.Add(_chkSoundFeedback);
 
-            Button btnHelp = CreateFlatButton(
-                "使用说明",
-                14, 540, 220, 28,
-                Color.White,
-                Color.FromArgb(200, 210, 224),
-                Color.FromArgb(30, 41, 59),
-                false,
-                delegate { ShowHelpDialog(); });
-            Controls.Add(btnHelp);
-
-            Button btnRestoreAll = CreateFlatButton(
-                "一键还原全部",
-                246, 540, 220, 28,
-                Color.White,
-                Color.FromArgb(200, 210, 224),
-                Color.FromArgb(180, 50, 50),
-                false,
-                delegate
-                {
-                    _backend.RestoreAll(false);
-                    SyncCheckBoxes();
-                    SetMessage("已还原全部代码补丁与锁定状态。", false);
-                    _sound.PlayDisable();
-                });
-            Controls.Add(btnRestoreAll);
-
-            Panel footer = new Panel();
-            footer.BackColor = Color.FromArgb(230, 236, 244);
-            footer.Dock = DockStyle.Bottom;
-            footer.Height = 26;
-            footer.Paint += delegate(object sender, PaintEventArgs e)
+            _btnRestoreAll = new ActionControl();
+            _btnRestoreAll.Location = new Point(12, 39);
+            _btnRestoreAll.Size = new Size(292, 30);
+            _btnRestoreAll.PaintHandler = delegate(Graphics g, ThemePalette pal, Rectangle r, bool hover, bool pressed)
             {
-                using (Pen pen = new Pen(Color.FromArgb(207, 216, 229)))
+                UiDraw.FillRoundRect(g, hover ? pal.RedBgHover : pal.RedBg, r, 8);
+                UiDraw.DrawRoundRect(g, pal.RedBorder, r, 8, 1.0f);
+                using (SolidBrush br = new SolidBrush(pal.RedText))
                 {
-                    e.Graphics.DrawLine(pen, 0, 0, footer.Width, 0);
+                    StringFormat sf = new StringFormat();
+                    sf.Alignment = StringAlignment.Center;
+                    sf.LineAlignment = StringAlignment.Center;
+                    g.DrawString("一键还原全部", _fBodyBold, br, r, sf);
                 }
             };
-            Controls.Add(footer);
-
-            _lblMessage = new Label();
-            _lblMessage.Text = "提示：仅限单人战役/遭遇战使用，联机改动会触发不同步。";
-            _lblMessage.Font = new Font("Microsoft YaHei UI", 8.25f);
-            _lblMessage.ForeColor = Color.FromArgb(71, 85, 105);
-            _lblMessage.Location = new Point(14, 5);
-            _lblMessage.Size = new Size(452, 16);
-            footer.Controls.Add(_lblMessage);
-        }
-
-        private Panel CreateCard(int x, int y, int w, int h)
-        {
-            Panel card = new Panel();
-            card.BackColor = Color.White;
-            card.Location = new Point(x, y);
-            card.Size = new Size(w, h);
-            card.Paint += delegate(object sender, PaintEventArgs e)
+            _btnRestoreAll.Click += delegate
             {
-                using (Pen pen = new Pen(Color.FromArgb(216, 224, 234)))
+                if (!_backend.IsAttached)
                 {
-                    e.Graphics.DrawRectangle(pen, 0, 0, card.Width - 1, card.Height - 1);
+                    SetMessage("尚未附加 generalszh.exe，无需还原。", true);
+                    _sound.PlayWarn();
+                    return;
+                }
+                _backend.RestoreAll(false);
+                RefreshSwitches();
+                SetMessage("已还原全部代码补丁与锁定状态。", false);
+                _sound.PlayDisable();
+            };
+            _cardBottomRight.Controls.Add(_btnRestoreAll);
+
+            // Slim Bottom Status Bar (y=490, h=28) - NO floating toast, NO 'diang' cue
+            _bottomBar = new Panel();
+            _bottomBar.Location = new Point(1, 490);
+            _bottomBar.Size = new Size(ClientSize.Width - 2, 27);
+            _bottomBar.Paint += delegate(object sender, PaintEventArgs e)
+            {
+                Graphics g = e.Graphics;
+                g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+                using (Pen pen = new Pen(_pal.Border))
+                {
+                    g.DrawLine(pen, 0, 0, _bottomBar.Width, 0);
+                }
+                Color msgCol = _footerIsWarn ? _pal.AmberText : _pal.TextMuted;
+                using (SolidBrush br = new SolidBrush(msgCol))
+                {
+                    g.DrawString(_footerMsg, _fSub, br, 14, 6);
+                }
+                int sigCount = (_attached && _backend.Signatures != null) ? _backend.Signatures.ResolvedCount : 13;
+                string rightText = _attached ? string.Format("AOB {0}/13 就绪", sigCount) : "AOB 等待附加";
+                using (SolidBrush brR = new SolidBrush(_attached ? _pal.GreenText : _pal.TextDim))
+                {
+                    StringFormat sf = new StringFormat();
+                    sf.Alignment = StringAlignment.Far;
+                    g.DrawString(rightText, _fSub, brR, _bottomBar.Width - 14, 6, sf);
                 }
             };
-            return card;
+            Controls.Add(_bottomBar);
         }
 
-        private void AddCardHeader(Panel card, string title)
+        private void AddSingleUnitChip(string key, string label, int x, int y, int w, EventHandler onClick)
         {
-            Label lbl = new Label();
-            lbl.Text = title;
-            lbl.Font = new Font("Microsoft YaHei UI", 8.75f, FontStyle.Bold);
-            lbl.ForeColor = Color.FromArgb(30, 58, 95);
-            lbl.Location = new Point(12, 8);
-            lbl.Size = new Size(316, 18);
-            card.Controls.Add(lbl);
+            ActionControl chip = new ActionControl();
+            chip.Location = new Point(x, y);
+            chip.Size = new Size(w, 30);
+            chip.PaintHandler = delegate(Graphics g, ThemePalette pal, Rectangle r, bool hover, bool pressed)
+            {
+                UiDraw.FillRoundRect(g, hover ? pal.SurfaceHover : pal.Surface2, r, 8);
+                UiDraw.DrawRoundRect(g, hover ? pal.BorderStrong : pal.Border, r, 8, 1.0f);
+                int kw;
+                UiDraw.DrawKeyCap(g, pal, _fMono, key, 8, 5, 22, 20, out kw);
+                using (SolidBrush br = new SolidBrush(pal.Text))
+                {
+                    g.DrawString(label, _fBody, br, 8 + kw + 7, 7);
+                }
+            };
+            chip.Click += onClick;
+            _cardUnit.Controls.Add(chip);
         }
 
-        private Button CreateFlatButton(
-            string text,
-            int x,
-            int y,
-            int w,
-            int h,
-            Color backColor,
-            Color borderColor,
-            Color foreColor,
-            bool bold,
-            EventHandler onClick)
+        private void AddSplitSubButton(SurfaceBox parent, string key, string label, string rightTag, int x, int y, int w, EventHandler onClick)
         {
-            Button btn = new Button();
-            btn.Text = text;
+            ActionControl btn = new ActionControl();
             btn.Location = new Point(x, y);
-            btn.Size = new Size(w, h);
-            btn.FlatStyle = FlatStyle.Flat;
-            btn.FlatAppearance.BorderSize = 1;
-            btn.FlatAppearance.BorderColor = borderColor;
-            btn.FlatAppearance.MouseOverBackColor = ControlPaint.Dark(backColor, 0.03f);
-            btn.BackColor = backColor;
-            btn.ForeColor = foreColor;
-            btn.Font = bold ? new Font("Microsoft YaHei UI", 9.0f, FontStyle.Bold) : new Font("Microsoft YaHei UI", 8.75f);
-            btn.TextAlign = ContentAlignment.MiddleCenter;
-            btn.UseVisualStyleBackColor = false;
-            btn.TabStop = false;
-            btn.Cursor = Cursors.Hand;
-            btn.Click += onClick;
-            return btn;
-        }
-
-        private CheckBox AddSwitchRow(Panel card, string hotkey, string desc, int y, EventHandler onChecked)
-        {
-            Label keyCap = new Label();
-            keyCap.Text = hotkey;
-            keyCap.Location = new Point(12, y + 1);
-            keyCap.Size = new Size(76, 19);
-            keyCap.BackColor = Color.FromArgb(238, 242, 248);
-            keyCap.ForeColor = Color.FromArgb(51, 65, 85);
-            keyCap.Font = new Font("Microsoft YaHei UI", 8.0f, FontStyle.Bold);
-            keyCap.TextAlign = ContentAlignment.MiddleCenter;
-            keyCap.Paint += delegate(object sender, PaintEventArgs e)
+            btn.Size = new Size(w, 27);
+            btn.PaintHandler = delegate(Graphics g, ThemePalette pal, Rectangle r, bool hover, bool pressed)
             {
-                using (Pen pen = new Pen(Color.FromArgb(206, 214, 226)))
+                UiDraw.FillRoundRect(g, hover ? pal.SurfaceHover : pal.Surface, r, 7);
+                UiDraw.DrawRoundRect(g, hover ? pal.BorderStrong : pal.Border, r, 7, 1.0f);
+                int kw;
+                UiDraw.DrawKeyCap(g, pal, _fMono, key, 7, 4, 22, 19, out kw);
+                using (SolidBrush br = new SolidBrush(pal.Text))
                 {
-                    e.Graphics.DrawRectangle(pen, 0, 0, keyCap.Width - 1, keyCap.Height - 1);
+                    g.DrawString(label, _fBody, br, 7 + kw + 7, 5);
+                }
+                if (!string.IsNullOrEmpty(rightTag))
+                {
+                    using (SolidBrush brDim = new SolidBrush(pal.TextDim))
+                    {
+                        StringFormat sf = new StringFormat();
+                        sf.Alignment = StringAlignment.Far;
+                        g.DrawString(rightTag, _fSub, brDim, r.Width - 8, 6, sf);
+                    }
                 }
             };
-            card.Controls.Add(keyCap);
+            btn.Click += onClick;
+            parent.Controls.Add(btn);
+        }
 
-            CheckBox chk = new CheckBox();
-            chk.Text = desc;
-            chk.Location = new Point(96, y);
-            chk.Size = new Size(344, 21);
-            chk.BackColor = Color.White;
-            chk.ForeColor = Color.FromArgb(30, 41, 59);
-            chk.CheckedChanged += onChecked;
-            card.Controls.Add(chk);
-            return chk;
+        private ActionControl AddGlobalSwitchRow(string hotkey, string title, string sub, int y, Func<bool> getOn, EventHandler onClick)
+        {
+            ActionControl row = new ActionControl();
+            row.Location = new Point(1, y);
+            row.Size = new Size(314, 49);
+            row.PaintHandler = delegate(Graphics g, ThemePalette pal, Rectangle r, bool hover, bool pressed)
+            {
+                if (hover)
+                {
+                    using (SolidBrush brBg = new SolidBrush(pal.Surface2))
+                    {
+                        g.FillRectangle(brBg, r);
+                    }
+                }
+                int kw;
+                UiDraw.DrawKeyCap(g, pal, _fMono, hotkey, 11, 14, 28, 21, out kw);
+                int tx = 11 + kw + 9;
+                using (SolidBrush brT = new SolidBrush(pal.Text))
+                using (SolidBrush brS = new SolidBrush(pal.TextDim))
+                {
+                    g.DrawString(title, _fBodyBold, brT, tx, 7);
+                    g.DrawString(sub, _fSub, brS, tx, 26);
+                }
+                UiDraw.DrawSwitch(g, pal, new Rectangle(r.Width - 51, 14, 40, 21), getOn());
+            };
+            row.Click += onClick;
+            _cardGlobal.Controls.Add(row);
+            return row;
+        }
+
+        private void DrawModuleHeader(Graphics g, ThemePalette pal, Rectangle r, Color accent, string title, string subLeft, string rightHint = null)
+        {
+            Rectangle hdr = new Rectangle(1, 1, r.Width - 2, 33);
+            using (GraphicsPath path = new GraphicsPath())
+            {
+                int d = 18;
+                path.AddArc(hdr.X, hdr.Y, d, d, 180, 90);
+                path.AddArc(hdr.Right - d, hdr.Y, d, d, 270, 90);
+                path.AddLine(hdr.Right, hdr.Bottom, hdr.X, hdr.Bottom);
+                path.CloseFigure();
+                using (SolidBrush br = new SolidBrush(pal.ModuleHeader)) g.FillPath(br, path);
+            }
+            using (Pen pen = new Pen(pal.Border))
+            {
+                g.DrawLine(pen, 1, 34, r.Width - 2, 34);
+            }
+            UiDraw.FillRoundRect(g, accent, new Rectangle(12, 9, 3, 16), 2);
+            using (SolidBrush brT = new SolidBrush(pal.Text))
+            {
+                g.DrawString(title, _fHead, brT, 21, 9);
+            }
+            if (!string.IsNullOrEmpty(subLeft))
+            {
+                SizeF sz = g.MeasureString(title, _fHead);
+                using (SolidBrush brD = new SolidBrush(pal.TextDim))
+                {
+                    g.DrawString(subLeft, _fSub, brD, 25 + sz.Width, 10);
+                }
+            }
+            if (!string.IsNullOrEmpty(rightHint))
+            {
+                using (SolidBrush brD = new SolidBrush(pal.TextDim))
+                {
+                    StringFormat sf = new StringFormat();
+                    sf.Alignment = StringAlignment.Far;
+                    g.DrawString(rightHint, _fSub, brD, r.Width - 12, 10, sf);
+                }
+            }
+        }
+
+        private void PaintStatusCard(Graphics g, ThemePalette pal, Rectangle r)
+        {
+            Color dotColor = _attached ? pal.AccentEmerald : pal.AccentAmber;
+            Color textColor = _attached ? pal.GreenText : pal.AmberText;
+            using (SolidBrush dotBr = new SolidBrush(dotColor))
+            {
+                g.FillEllipse(dotBr, 14, 15, 10, 10);
+            }
+
+            string statusText;
+            if (!_attached) statusText = "等待 generalszh.exe 启动...";
+            else if (_inMatch) statusText = "已附加 generalszh.exe · 局内就绪";
+            else statusText = "已附加 generalszh.exe · 主菜单中";
+
+            using (SolidBrush brTxt = new SolidBrush(textColor))
+            {
+                g.DrawString(statusText, _fBodyBold, brTxt, 30, 12);
+            }
+
+            if (_attached && _inMatch)
+            {
+                int rx = r.Width - 12;
+                string rankStars = new string('★', Math.Max(0, Math.Min(5, _liveRank))) + new string('☆', Math.Max(0, 5 - Math.Max(0, Math.Min(5, _liveRank))));
+                string rankText = string.Format("{0} · {1} 点", rankStars, _livePts);
+                string powerText = _backend.LockEnergy ? "+9999 (锁定)" : string.Format("{0:+0;-0;0}", _liveProd - _liveCons);
+                string moneyText = string.Format("${0:N0}", _liveMoney);
+
+                rx -= DrawTelemetryPill(g, pal, rx, "军衔", rankText, pal.GoldText, _fBodyBold) + 8;
+                rx -= DrawTelemetryPill(g, pal, rx, "电力", powerText, pal.Text, _fMono) + 8;
+                DrawTelemetryPill(g, pal, rx, "金钱", moneyText, pal.Text, _fMono);
+            }
+            else
+            {
+                string hint = _attached
+                    ? "进入单人战役 / 遭遇战后自动显示金钱、电力与军衔数据"
+                    : "需开源社区版 generalszh.exe，附加后自动解锁热键";
+                SizeF sz = g.MeasureString(hint, _fSub);
+                int pw = (int)Math.Ceiling(sz.Width) + 20;
+                Rectangle pill = new Rectangle(r.Width - 12 - pw, 8, pw, 24);
+                UiDraw.FillRoundRect(g, pal.AmberBg, pill, 7);
+                UiDraw.DrawRoundRect(g, pal.AmberBorder, pill, 7, 1.0f);
+                using (SolidBrush brH = new SolidBrush(pal.AmberText))
+                {
+                    StringFormat sf = new StringFormat();
+                    sf.Alignment = StringAlignment.Center;
+                    sf.LineAlignment = StringAlignment.Center;
+                    g.DrawString(hint, _fSub, brH, pill, sf);
+                }
+            }
+        }
+
+        private int DrawTelemetryPill(Graphics g, ThemePalette pal, int rightX, string label, string val, Color valColor, Font valFont)
+        {
+            SizeF sl = g.MeasureString(label, _fSub);
+            SizeF sv = g.MeasureString(val, valFont);
+            int pw = (int)Math.Ceiling(sl.Width + sv.Width) + 24;
+            Rectangle pill = new Rectangle(rightX - pw, 8, pw, 24);
+            UiDraw.FillRoundRect(g, pal.Surface2, pill, 7);
+            UiDraw.DrawRoundRect(g, pal.Border, pill, 7, 1.0f);
+            using (SolidBrush brL = new SolidBrush(pal.TextDim))
+            using (SolidBrush brV = new SolidBrush(valColor))
+            {
+                g.DrawString(label, _fSub, brL, pill.X + 9, pill.Y + 5);
+                g.DrawString(val, valFont, brV, pill.X + 13 + sl.Width, pill.Y + 4);
+            }
+            return pw;
+        }
+
+        public void ApplyTheme(ThemeMode mode)
+        {
+            _themeMode = mode;
+            _pal = ThemePalette.Create(mode);
+            BackColor = _pal.WinBg;
+            _titleBar.BackColor = _pal.Titlebar;
+            _bottomBar.BackColor = _pal.Titlebar;
+
+            // Theme selector custom active pill colors
+            _segTheme.Palette = _pal;
+            _segTheme.CustomActiveBg = new Color[] { _pal.BlueBgHover, _pal.BlueBgHover, _pal.BlueBgHover };
+            _segTheme.CustomActiveFg = new Color[] { _pal.BlueText, _pal.BlueText, _pal.BlueText };
+            _segTheme.CustomActiveBorder = new Color[] { _pal.BlueBorder, _pal.BlueBorder, _pal.BlueBorder };
+
+            AssignPaletteRecursive(this, _pal);
+            Invalidate(true);
+        }
+
+        private static void AssignPaletteRecursive(Control root, ThemePalette pal)
+        {
+            foreach (Control c in root.Controls)
+            {
+                SurfaceBox sb = c as SurfaceBox;
+                if (sb != null) sb.Palette = pal;
+                ActionControl ac = c as ActionControl;
+                if (ac != null) ac.Palette = pal;
+                SegmentedControl sc = c as SegmentedControl;
+                if (sc != null) sc.Palette = pal;
+                CustomCheck cc = c as CustomCheck;
+                if (cc != null) cc.Palette = pal;
+                if (c.HasChildren) AssignPaletteRecursive(c, pal);
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            Graphics g = e.Graphics;
+            // Top 3px gradient accent bar
+            Rectangle topRect = new Rectangle(0, 0, Width, 3);
+            using (LinearGradientBrush lg = new LinearGradientBrush(topRect, _pal.TopGradStart, _pal.TopGradEnd, 0.0f))
+            {
+                ColorBlend cb = new ColorBlend();
+                cb.Positions = new float[] { 0.0f, 0.52f, 1.0f };
+                cb.Colors = new Color[] { _pal.TopGradStart, _pal.TopGradMid, _pal.TopGradEnd };
+                lg.InterpolationColors = cb;
+                g.FillRectangle(lg, topRect);
+            }
+            using (Pen borderPen = new Pen(_pal.WinBorder))
+            {
+                g.DrawRectangle(borderPen, 0, 0, Width - 1, Height - 1);
+            }
         }
 
         private void OnTimerTick(object sender, EventArgs e)
@@ -1824,35 +3604,39 @@ namespace ZhCommunityTrainer
             bool attached = _backend.EnsureAttached();
             if (!attached)
             {
-                _lblStatus.Text = "状态：等待 generalszh.exe 启动...";
-                _lblStatus.ForeColor = Color.FromArgb(180, 90, 20);
-                _lblLive.Text = "局内数据：等待游戏运行（需开源社区版 generalszh.exe）";
-                SyncCheckBoxes();
+                bool changed = _attached || _inMatch;
+                _attached = false;
+                _inMatch = false;
+                if (changed)
+                {
+                    RefreshSwitches();
+                    _statusCard.Invalidate();
+                    _bottomBar.Invalidate();
+                }
                 return;
             }
 
-            _lblStatus.Text = string.Format(
-                "状态：已附加 generalszh.exe (PID: {0}) | 特征码 {1}/8 就绪",
-                _backend.AttachedPid,
-                _backend.Signatures.ResolvedCount);
-            _lblStatus.ForeColor = Color.FromArgb(20, 125, 55);
-
+            _attached = true;
             _backend.TickMaintenance();
 
             uint money;
             int prod, cons, rankLevel, sciencePts, selCount;
-            if (_backend.TryReadPlayerStats(out money, out prod, out cons, out rankLevel, out sciencePts, out selCount))
-            {
-                _lblLive.Text = string.Format(
-                    "金钱: {0} | 电力: {1}/{2} | 等级: {3} 星 | 点数: {4} | 选中: {5}",
-                    money, prod, cons, rankLevel, sciencePts, selCount);
-            }
-            else
-            {
-                _lblLive.Text = "局内数据：主菜单中（进入单人战役/遭遇战后显示）";
-            }
+            bool inMatch = _backend.TryReadPlayerStats(out money, out prod, out cons, out rankLevel, out sciencePts, out selCount);
+            bool statsChanged = (_inMatch != inMatch) || (_liveMoney != money) || (_liveProd != prod) || (_liveCons != cons) || (_liveRank != rankLevel) || (_livePts != sciencePts) || (_liveSel != selCount);
+            _inMatch = inMatch;
+            _liveMoney = money;
+            _liveProd = prod;
+            _liveCons = cons;
+            _liveRank = rankLevel;
+            _livePts = sciencePts;
+            _liveSel = selCount;
 
-            _btnClearTracked.Text = string.Format("清空追踪 ({0}+{1})", _backend.InvincibleCount, _backend.AmmoTrackedCount);
+            if (statsChanged)
+            {
+                _statusCard.Invalidate();
+                _bottomBar.Invalidate();
+            }
+            _btnClearTracked.Invalidate();
 
             if (_backend.IsGameForeground())
             {
@@ -1884,113 +3668,47 @@ namespace ZhCommunityTrainer
 
             if (IsKeyRising(VK_F1)) TriggerF1();
             if (IsKeyRising(VK_F2)) TriggerF2();
-
-            if (IsKeyRising(VK_F3))
-            {
-                bool target = !_backend.FastBuildEnabled;
-                if (_backend.SetFastBuild(target))
-                {
-                    SyncCheckBoxes();
-                    SetMessage(target ? "F3 快速建设：已开启" : "F3 快速建设：已关闭", false);
-                    if (target) _sound.PlayEnable();
-                    else _sound.PlayDisable();
-                }
-                else
-                {
-                    SetMessage("F3 快速建设操作失败：尚未附加游戏。", true);
-                    _sound.PlayWarn();
-                }
-            }
-
-            if (IsKeyRising(VK_F4))
-            {
-                bool target = !_backend.AmmoPatchEnabled;
-                if (_backend.SetAmmoPatch(target))
-                {
-                    SyncCheckBoxes();
-                    SetMessage(target ? "F4 全局弹药不减：已开启" : "F4 全局弹药不减：已关闭", false);
-                    if (target) _sound.PlayEnable();
-                    else _sound.PlayDisable();
-                }
-                else
-                {
-                    SetMessage("F4 弹药不减操作失败：尚未附加游戏。", true);
-                    _sound.PlayWarn();
-                }
-            }
-
+            if (IsKeyRising(VK_F3)) ToggleFastBuild();
+            if (IsKeyRising(VK_F4)) ToggleAmmoPatch();
             if (IsKeyRising(VK_F5)) TriggerF5();
-
-            if (IsKeyRising(VK_F6))
-            {
-                bool target = !_backend.RevealMapEnabled;
-                if (_backend.SetRevealMap(target))
-                {
-                    SyncCheckBoxes();
-                    SetMessage(target ? "F6 去战争迷雾：已开启" : "F6 去战争迷雾：已关闭", false);
-                    if (target) _sound.PlayEnable();
-                    else _sound.PlayDisable();
-                }
-                else
-                {
-                    SetMessage("F6 去战争迷雾操作失败：尚未附加游戏。", true);
-                    _sound.PlayWarn();
-                }
-            }
+            if (IsKeyRising(VK_F6)) ToggleRevealMap();
 
             bool fRising = IsKeyRising(VK_F);
             bool sRising = IsKeyRising(VK_S);
+            bool mRising = IsKeyRising(VK_M);
             if (shiftDown && fRising)
             {
-                if (_backend.SetProductionPatch(true))
-                {
-                    SyncCheckBoxes();
-                    SetMessage("Shift+F 快速建造：已开启", false);
-                    _sound.PlayEnable();
-                }
-                else
-                {
-                    SetMessage("快速建造操作失败：尚未附加游戏。", true);
-                    _sound.PlayWarn();
-                }
+                SetProductionState(true);
             }
             else if (shiftDown && sRising)
             {
-                if (_backend.SetProductionPatch(false))
-                {
-                    SyncCheckBoxes();
-                    SetMessage("Shift+S 正常建造：已恢复", false);
-                    _sound.PlayDisable();
-                }
-                else
-                {
-                    SetMessage("快速建造操作失败：尚未附加游戏。", true);
-                    _sound.PlayWarn();
-                }
+                SetProductionState(false);
+            }
+            if (shiftDown && mRising)
+            {
+                _segScope.SelectedIndex = (_segScope.SelectedIndex == 0) ? 1 : 0;
+                bool selfOnly = (_segScope.SelectedIndex == 0);
+                _backend.SelfOnlyScope = selfOnly;
+                _segScope.Invalidate();
+                SetMessage(selfOnly
+                    ? "Shift+M 生效对象：仅自己（作用于 F3 / F4 / 快速建造）"
+                    : "Shift+M 生效对象：全局（含电脑玩家，F6 迷雾仅影响本机）", false);
+                _sound.PlayEnable();
             }
 
             if (!_chkSubHotkeys.Checked) return;
 
             if (IsKeyRising(VK_OEM_4))
             {
-                int cnt = _backend.StrengthenSelected(true, false, false);
-                SetMessage(cnt > 0 ? string.Format("[ 选中 {0} 个单位已开启无敌满血", cnt) : "[ 当前未选中单位", cnt == 0);
-                if (cnt > 0) _sound.PlayEnable();
-                else _sound.PlayWarn();
+                TriggerSingleUnit(true, false, false, "[", "无敌满血");
             }
             if (IsKeyRising(VK_OEM_5))
             {
-                int cnt = _backend.StrengthenSelected(false, true, false);
-                SetMessage(cnt > 0 ? string.Format("\\ 选中 {0} 个单位已开启无限弹药", cnt) : "\\ 当前未选中单位", cnt == 0);
-                if (cnt > 0) _sound.PlayEnable();
-                else _sound.PlayWarn();
+                TriggerSingleUnit(false, true, false, "\\", "无限弹药");
             }
             if (IsKeyRising(VK_P))
             {
-                int cnt = _backend.StrengthenSelected(false, false, true);
-                SetMessage(cnt > 0 ? string.Format("P 选中 {0} 个单位已设为快速三星", cnt) : "P 当前未选中单位", cnt == 0);
-                if (cnt > 0) _sound.PlayEnable();
-                else _sound.PlayWarn();
+                TriggerSingleUnit(false, false, true, "P", "快速三星");
             }
             if (IsKeyRising(VK_OEM_1))
             {
@@ -1998,115 +3716,243 @@ namespace ZhCommunityTrainer
             }
             if (IsKeyRising(VK_OEM_7))
             {
-                _backend.LockEnergy = !_backend.LockEnergy;
-                SyncCheckBoxes();
-                SetMessage(_backend.LockEnergy ? "' 已开启锁定无限电力" : "' 已取消锁定电力", false);
-                if (_backend.LockEnergy) _sound.PlayEnable();
-                else _sound.PlayDisable();
+                ToggleLockEnergy();
             }
             if (IsKeyRising(VK_OEM_COMMA))
             {
-                bool ok = _backend.SetMaxGeneralSkillPoints();
-                SetMessage(ok ? ", 已填满将军经验（下一次建兵/击杀晋级五星）" : ", 请先进入一局游戏", !ok);
-                if (ok) _sound.PlayEnable();
-                else _sound.PlayWarn();
+                TriggerFiveStar();
             }
             if (IsKeyRising(VK_OEM_PERIOD))
             {
-                bool ok = _backend.AddGeneralPurchasePoints(25);
-                SetMessage(ok ? ". 已增加 25 将军升级点数" : ". 请先进入一局游戏", !ok);
-                if (ok) _sound.PlayEnable();
-                else _sound.PlayWarn();
+                TriggerGeneralPoints();
             }
+        }
+
+        private bool EnsureSubHotkeyEnabledForClick()
+        {
+            if (!_chkSubHotkeys.Checked)
+            {
+                SetMessage("已关闭单键子热键（可在右下角重新勾选启用）。", true);
+                _sound.PlayWarn();
+                return false;
+            }
+            return true;
+        }
+
+        private void ToggleFastBuild()
+        {
+            bool target = !_backend.FastBuildEnabled;
+            if (_backend.SetFastBuild(target))
+            {
+                _rowFastBuild.Invalidate();
+                SetMessage(target ? "F3 快速建设：已开启" : "F3 快速建设：已关闭并还原", false);
+                if (target) _sound.PlayEnable(); else _sound.PlayDisable();
+            }
+            else
+            {
+                _rowFastBuild.Invalidate();
+                SetMessage("F3 快速建设操作失败：尚未附加游戏。", true);
+                _sound.PlayWarn();
+            }
+        }
+
+        private void ToggleAmmoPatch()
+        {
+            bool target = !_backend.AmmoPatchEnabled;
+            if (_backend.SetAmmoPatch(target))
+            {
+                _rowInfAmmo.Invalidate();
+                SetMessage(target ? "F4 弹药不减：已开启" : "F4 弹药不减：已关闭并还原", false);
+                if (target) _sound.PlayEnable(); else _sound.PlayDisable();
+            }
+            else
+            {
+                _rowInfAmmo.Invalidate();
+                SetMessage("F4 弹药不减操作失败：尚未附加游戏。", true);
+                _sound.PlayWarn();
+            }
+        }
+
+        private void ToggleRevealMap()
+        {
+            bool target = !_backend.RevealMapEnabled;
+            if (_backend.SetRevealMap(target))
+            {
+                _rowRevealMap.Invalidate();
+                SetMessage(target ? "F6 去战争迷雾：已开启" : "F6 去战争迷雾：已关闭并还原", false);
+                if (target) _sound.PlayEnable(); else _sound.PlayDisable();
+            }
+            else
+            {
+                _rowRevealMap.Invalidate();
+                SetMessage("F6 去战争迷雾操作失败：尚未附加游戏。", true);
+                _sound.PlayWarn();
+            }
+        }
+
+        private void ToggleProductionPatch()
+        {
+            SetProductionState(!_backend.ProductionPatchEnabled);
+        }
+
+        private void SetProductionState(bool enable)
+        {
+            if (_backend.SetProductionPatch(enable))
+            {
+                _rowFastProd.Invalidate();
+                SetMessage(enable ? "Shift+F 快速建造：已开启" : "Shift+S 正常建造：已恢复", false);
+                if (enable) _sound.PlayEnable(); else _sound.PlayDisable();
+            }
+            else
+            {
+                _rowFastProd.Invalidate();
+                SetMessage("快速建造操作失败：尚未附加游戏。", true);
+                _sound.PlayWarn();
+            }
+        }
+
+        private void TriggerSingleUnit(bool invincible, bool ammo, bool fastRank, string keyLabel, string actionDesc)
+        {
+            if (!_backend.IsAttached)
+            {
+                SetMessage(string.Format("{0} 操作失败：尚未附加 generalszh.exe。", keyLabel), true);
+                _sound.PlayWarn();
+                return;
+            }
+            int cnt = _backend.StrengthenSelected(invincible, ammo, fastRank);
+            SetMessage(cnt > 0 ? string.Format("{0} 选中 {1} 个单位已开启{2}", keyLabel, cnt, actionDesc) : string.Format("{0} 当前未选中单位", keyLabel), cnt == 0);
+            if (cnt > 0) _sound.PlayEnable(); else _sound.PlayWarn();
+            _btnClearTracked.Invalidate();
+        }
+
+        private void ToggleLockEnergy()
+        {
+            if (!_backend.IsAttached)
+            {
+                _backend.LockEnergy = false;
+                _btnInfPowerRow.Invalidate();
+                SetMessage("' 无限电力操作失败：尚未附加 generalszh.exe。", true);
+                _sound.PlayWarn();
+                return;
+            }
+            uint dummyPlayer;
+            if (!_backend.LockEnergy && !_backend.TryGetLocalPlayer(out dummyPlayer))
+            {
+                _btnInfPowerRow.Invalidate();
+                SetMessage("' 无限电力操作失败：请先进入一局游戏。", true);
+                _sound.PlayWarn();
+                return;
+            }
+            _backend.LockEnergy = !_backend.LockEnergy;
+            _btnInfPowerRow.Invalidate();
+            SetMessage(_backend.LockEnergy ? "' 已开启锁定无限电力（+9999）" : "' 已取消锁定电力", false);
+            if (_backend.LockEnergy) _sound.PlayEnable(); else _sound.PlayDisable();
         }
 
         private void TriggerF1()
         {
+            if (!_backend.IsAttached)
+            {
+                SetMessage("F1 单位强化操作失败：尚未附加 generalszh.exe。", true);
+                _sound.PlayWarn();
+                return;
+            }
             int cnt = _backend.StrengthenSelected(true, true, true);
             SetMessage(cnt > 0 ? string.Format("F1 单位强化成功：已强化选中的 {0} 个目标", cnt) : "F1 单位强化：请先选中单位或建筑", cnt == 0);
-            if (cnt > 0) _sound.PlayEnable();
-            else _sound.PlayWarn();
+            if (cnt > 0) _sound.PlayEnable(); else _sound.PlayWarn();
+            _btnClearTracked.Invalidate();
         }
 
         private void TriggerF2()
         {
+            if (!_backend.IsAttached)
+            {
+                SetMessage("F2 单位弱化操作失败：尚未附加 generalszh.exe。", true);
+                _sound.PlayWarn();
+                return;
+            }
             int cnt = _backend.WeakenSelected();
             SetMessage(cnt > 0 ? string.Format("F2 单位弱化成功：已将 {0} 个目标降至 1 血", cnt) : "F2 单位弱化：请先选中目标单位或建筑", cnt == 0);
-            if (cnt > 0) _sound.PlayWeaken();
-            else _sound.PlayWarn();
+            if (cnt > 0) _sound.PlayWeaken(); else _sound.PlayWarn();
+            _btnClearTracked.Invalidate();
         }
 
         private void TriggerF5()
         {
+            if (!_backend.IsAttached)
+            {
+                SetMessage("F5 将军强化操作失败：尚未附加 generalszh.exe。", true);
+                _sound.PlayWarn();
+                return;
+            }
             bool ok = _backend.ApplyGeneralCombo();
-            SyncCheckBoxes();
-            SetMessage(ok ? "F5 将军强化：已增加 2 亿金钱 + 无限电力 + 五星上将 + 25 点数" : "F5 将军强化：已开启无限电力，请进入游戏局内生效", !ok);
-            if (ok) _sound.PlayEnable();
-            else _sound.PlayWarn();
+            _btnInfPowerRow.Invalidate();
+            SetMessage(ok ? "F5 将军强化：+2亿金钱 + 无限电力 + 五星上将 + 25点数" : "F5 将军强化操作失败：请先进入一局游戏。", !ok);
+            if (ok) _sound.PlayEnable(); else _sound.PlayWarn();
         }
 
         private void TriggerAddMoney()
         {
+            if (!_backend.IsAttached)
+            {
+                SetMessage("; 金钱 +2亿操作失败：尚未附加 generalszh.exe。", true);
+                _sound.PlayWarn();
+                return;
+            }
             bool ok = _backend.AddMoney(GameTrainerBackend.DefaultGrantMoney);
-            SetMessage(ok ? "; 已增加 200,000,000 金钱（不锁定，自然消耗）" : "; 操作失败：请先进入一局游戏。", !ok);
-            if (ok) _sound.PlayEnable();
-            else _sound.PlayWarn();
+            SetMessage(ok ? "; 已增加 200,000,000 金钱（不锁定，可自然消耗）" : "; 操作失败：请先进入一局游戏。", !ok);
+            if (ok) _sound.PlayEnable(); else _sound.PlayWarn();
         }
 
-        private void SyncCheckBoxes()
+        private void TriggerFiveStar()
         {
-            _suppressUiEvents = true;
-            try
+            if (!_backend.IsAttached)
             {
-                _chkFastBuild.Checked = _backend.FastBuildEnabled;
-                _chkAmmoGlobal.Checked = _backend.AmmoPatchEnabled;
-                _chkRevealMap.Checked = _backend.RevealMapEnabled;
-                _chkFastProduction.Checked = _backend.ProductionPatchEnabled;
-                _chkLockEnergy.Checked = _backend.LockEnergy;
+                SetMessage(", 晋级五星上将操作失败：尚未附加 generalszh.exe。", true);
+                _sound.PlayWarn();
+                return;
             }
-            finally
+            bool ok = _backend.SetMaxGeneralSkillPoints();
+            SetMessage(ok ? ", 已填满将军经验，下一次建兵或击杀即升五星" : ", 操作失败：请先进入一局游戏。", !ok);
+            if (ok) _sound.PlayEnable(); else _sound.PlayWarn();
+        }
+
+        private void TriggerGeneralPoints()
+        {
+            if (!_backend.IsAttached)
             {
-                _suppressUiEvents = false;
+                SetMessage(". 将军点数 +25 操作失败：尚未附加 generalszh.exe。", true);
+                _sound.PlayWarn();
+                return;
             }
+            bool ok = _backend.AddGeneralPurchasePoints(25);
+            SetMessage(ok ? ". 已增加 25 将军升级点数" : ". 操作失败：请先进入一局游戏。", !ok);
+            if (ok) _sound.PlayEnable(); else _sound.PlayWarn();
+        }
+
+        private void RefreshSwitches()
+        {
+            _rowFastBuild.Invalidate();
+            _rowInfAmmo.Invalidate();
+            _rowRevealMap.Invalidate();
+            _rowFastProd.Invalidate();
+            _btnInfPowerRow.Invalidate();
+            _btnClearTracked.Invalidate();
         }
 
         private void SetMessage(string text, bool isWarning)
         {
-            _lblMessage.Text = text;
-            _lblMessage.ForeColor = isWarning ? Color.FromArgb(180, 75, 20) : Color.FromArgb(30, 100, 160);
+            _footerMsg = text;
+            _footerIsWarn = isWarning;
+            _bottomBar.Invalidate();
         }
 
         private void ShowHelpDialog()
         {
-            string help =
-                "【命令与征服：将军 - 绝命时刻 社区版修改器 使用说明】\r\n\r\n" +
-                "1. 仅支持开源社区版 generalszh.exe（建议 2026-12-04 及相近周更版），无需安装任何运行库或外置文件。\r\n" +
-                "2. 请仅在【单人战役 / 遭遇战】中使用，联机模式下修改内存会立即触发 CRC 不同步。\r\n" +
-                "3. 选中强化/弱化无需双击，直接在游戏内左键选中单位或框选多单位后按热键即可。\r\n" +
-                "4. 主功能快捷键（仅在游戏窗口位于前台时响应）：\r\n" +
-                "   F1         单位强化（无敌满血 + 无限弹药 + 下次击杀直达三星）\r\n" +
-                "   F2         单位弱化（选中敌我目标降至 1 血并取消无敌）\r\n" +
-                "   F3         快速建设开关（建造建筑秒完成且直接满血）\r\n" +
-                "   F4         弹药不减开关（全局生效）\r\n" +
-                "   F5         将军强化（增加 2 亿金钱 + 无限电 + 快速五星上将 + 25将军点数）\r\n" +
-                "   F6         去战争迷雾开关（开局前后均可随时开关）\r\n" +
-                "   Shift+F    开启快速建造（出兵和科技升级秒完成）\r\n" +
-                "   Shift+S    恢复正常建造\r\n\r\n" +
-                "5. 单项微调快捷键（可在界面底部关闭，防与聊天打字冲突）：\r\n" +
-                "   [          选中单位无敌满血\r\n" +
-                "   \\          选中单位无限弹药\r\n" +
-                "   P          选中单位快速升级\r\n" +
-                "   ;          增加 200,000,000 金钱（不锁定，可自然消耗）\r\n" +
-                "   '          锁定/解锁无限电力\r\n" +
-                "   ,          快速晋级五星上将（下次建兵或击杀触发）\r\n" +
-                "   .          +25 将军升级点数\r\n\r\n" +
-                "6. 关闭修改器时会自动把所有改过的游戏代码字节与迷雾状态还原。\r\n" +
-                "7. 操作生效提示音（可在界面底部开关）：\r\n" +
-                "   系统 diang 音   开启功能 / 单位强化与弱化 / 将军强化 / 增加金钱生效\r\n" +
-                "   下行双音       关闭开关 / Shift+S / 清空追踪 / 一键还原\r\n" +
-                "   低音提示       当前未选中单位，或尚未附加游戏/未进入局内";
-
-            MessageBox.Show(this, help, "使用说明", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            using (HelpDialogForm dlg = new HelpDialogForm(_pal))
+            {
+                dlg.ShowDialog(this);
+            }
         }
     }
 
@@ -2154,8 +4000,52 @@ namespace ZhCommunityTrainer
 
                 lines.Add("Target: " + exePath);
                 lines.Add(string.Format("ImageBase=0x{0:X8}, .text VA=0x{1:X8}, Size=0x{2:X}", pe.ImageBase, textVa, copyLen));
-                lines.Add(string.Format("Resolved: {0}/8 (IsReady={1})", sigs.ResolvedCount, sigs.IsReady));
+                lines.Add(string.Format("Resolved: {0}/13 (IsReady={1})", sigs.ResolvedCount, sigs.IsReady));
                 lines.AddRange(sigs.DiagnosticLines);
+
+                // Verify cave emitter builds cleanly with zero out-of-range branches
+                if (sigs.IsReady)
+                {
+                    X86Emitter testAsm = new X86Emitter(0x10000000u);
+                    testAsm.EmitUInt32(1u);
+                    testAsm.Align(16);
+                    testAsm.Mark("Helper");
+                    testAsm.EmitBytes(0x83, 0x3D); testAsm.EmitUInt32(0x10000000u); testAsm.EmitByte(0x00);
+                    testAsm.EmitJzShort("RetYes");
+                    testAsm.EmitBytes(0x85, 0xC0); testAsm.EmitJzShort("RetNo");
+                    testAsm.EmitBytes(0x8B, 0x80); testAsm.EmitUInt32(sigs.ObjTeamOffset);
+                    testAsm.EmitBytes(0x85, 0xC0); testAsm.EmitJzShort("RetNo");
+                    testAsm.EmitBytes(0x8B, 0x40, sigs.TeamProtoOffset);
+                    testAsm.EmitBytes(0x85, 0xC0); testAsm.EmitJzShort("RetNo");
+                    testAsm.EmitBytes(0x8B, 0x40, sigs.ProtoOwnerOffset);
+                    testAsm.EmitBytes(0x85, 0xC0); testAsm.EmitJzShort("RetNo");
+                    testAsm.EmitByte(0x52);
+                    testAsm.EmitBytes(0x8B, 0x15); testAsm.EmitUInt32(sigs.PtrThePlayerList);
+                    testAsm.EmitBytes(0x85, 0xD2); testAsm.EmitJzShort("PopNo");
+                    testAsm.EmitBytes(0x3B, 0x42, 0x0C, 0x5A, 0xC3);
+                    testAsm.Mark("RetYes"); testAsm.EmitBytes(0x31, 0xC0, 0xC3);
+                    testAsm.Mark("RetNo"); testAsm.EmitBytes(0x0C, 0x01, 0xC3);
+                    testAsm.Mark("PopNo"); testAsm.EmitBytes(0x5A, 0x0C, 0x01, 0xC3);
+                    testAsm.Align(16);
+                    testAsm.Mark("HelperIdx");
+                    testAsm.EmitByte(0x52);
+                    testAsm.EmitBytes(0x8B, 0x15); testAsm.EmitUInt32(sigs.PtrThePlayerList);
+                    testAsm.EmitBytes(0x85, 0xD2); testAsm.EmitJzShort("IdxPopNo");
+                    testAsm.EmitBytes(0x8B, 0x52, 0x0C);
+                    testAsm.EmitBytes(0x85, 0xD2); testAsm.EmitJzShort("IdxPopNo");
+                    testAsm.EmitBytes(0x3B, 0x42, 0x24, 0x5A, 0xC3);
+                    testAsm.Mark("IdxPopNo"); testAsm.EmitBytes(0x5A, 0x0C, 0x01, 0xC3);
+                    testAsm.Align(16);
+                    testAsm.EmitBytes(0x8B, 0x44, 0x24, 0x0C);
+                    testAsm.EmitCallLabel("HelperIdx");
+                    testAsm.EmitJzShort("PartStatusClear");
+                    testAsm.EmitBytes(0x57, 0x8B, 0x7C, 0x24, 0x10);
+                    testAsm.EmitJmpAbs(sigs.MatchShroudPartStatus + 31);
+                    testAsm.Mark("PartStatusClear");
+                    testAsm.EmitBytes(0xB8, 0x01, 0x00, 0x00, 0x00, 0x5E, 0x59, 0xC2, 0x04, 0x00);
+                    byte[] built = testAsm.Build();
+                    lines.Add(string.Format("CaveHelperBytes={0}", built.Length));
+                }
 
                 File.WriteAllLines(outPath, lines.ToArray(), Encoding.UTF8);
                 return sigs.IsReady ? 0 : 1;
