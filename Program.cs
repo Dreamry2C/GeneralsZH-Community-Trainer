@@ -6,10 +6,18 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.IO;
 using System.Media;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Forms;
 using Microsoft.Win32;
+
+[assembly: AssemblyTitle(ZhCommunityTrainer.UiText.MainWindowTitle)]
+[assembly: AssemblyDescription("Trainer for TheSuperHackers GeneralsGameCode (weekly-2026-12-11)")]
+[assembly: AssemblyCopyright("Copyright (C) 2026 Mr.chen (Dreamry2C) - GNU GPL v3.0")]
+[assembly: AssemblyVersion("2026.12.11.0")]
+[assembly: AssemblyFileVersion("2026.12.11.0")]
+[assembly: AssemblyInformationalVersion("v2026-12-11")]
 
 namespace ZhCommunityTrainer
 {
@@ -575,11 +583,21 @@ namespace ZhCommunityTrainer
             }
         }
 
+        public enum AttachFailureReason
+        {
+            None = 0,
+            Waiting = 1,
+            OriginalExeDetected = 2,
+            IncompatibleZhExe = 3
+        }
+
         public bool LockEnergy { get; set; }
         public bool FastBuildEnabled { get; private set; }
         public bool AmmoPatchEnabled { get; private set; }
         public bool ProductionPatchEnabled { get; private set; }
         public bool RevealMapEnabled { get; private set; }
+        public AttachFailureReason AttachFailure { get; private set; }
+        public string DetectedUnsupportedExe { get; private set; }
 
         private uint _caveBase;
         private const uint CaveSize = 4096;
@@ -601,16 +619,76 @@ namespace ZhCommunityTrainer
             get { return ProcessHandle != IntPtr.Zero && Signatures != null && Signatures.IsReady; }
         }
 
+        private static void DisposeProcessArray(Process[] procs)
+        {
+            if (procs == null) return;
+            for (int i = 0; i < procs.Length; i++)
+            {
+                try { if (procs[i] != null) procs[i].Dispose(); } catch { }
+            }
+        }
+
+        private static string DetectOriginalExeProcess()
+        {
+            Process[] gens = null;
+            try
+            {
+                gens = Process.GetProcessesByName("generals");
+                if (gens != null && gens.Length > 0)
+                {
+                    return "Generals.exe";
+                }
+            }
+            catch
+            {
+            }
+            finally
+            {
+                DisposeProcessArray(gens);
+            }
+
+            Process[] gdat = null;
+            try
+            {
+                gdat = Process.GetProcessesByName("game.dat");
+                if (gdat != null)
+                {
+                    for (int i = 0; i < gdat.Length; i++)
+                    {
+                        string title = gdat[i].MainWindowTitle ?? "";
+                        if (title.IndexOf("Generals", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            title.IndexOf("绝命时刻", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            return "game.dat";
+                        }
+                    }
+                }
+            }
+            catch
+            {
+            }
+            finally
+            {
+                DisposeProcessArray(gdat);
+            }
+
+            return null;
+        }
+
         public bool EnsureAttached()
         {
             if (ProcessHandle != IntPtr.Zero)
             {
                 try
                 {
-                    Process p = Process.GetProcessById(AttachedPid);
-                    if (!p.HasExited)
+                    using (Process p = Process.GetProcessById(AttachedPid))
                     {
-                        return Signatures != null && Signatures.IsReady;
+                        if (!p.HasExited && Signatures != null && Signatures.IsReady)
+                        {
+                            AttachFailure = AttachFailureReason.None;
+                            DetectedUnsupportedExe = null;
+                            return true;
+                        }
                     }
                 }
                 catch
@@ -619,82 +697,115 @@ namespace ZhCommunityTrainer
                 Detach(false);
             }
 
-            Process[] candidates = Process.GetProcessesByName("generalszh");
-            if (candidates == null || candidates.Length == 0)
-            {
-                return false;
-            }
-
-            Process target = candidates[0];
-            IntPtr hProc = NativeMethods.OpenProcess(
-                NativeMethods.PROCESS_VM_READ | NativeMethods.PROCESS_VM_WRITE | NativeMethods.PROCESS_VM_OPERATION | NativeMethods.PROCESS_QUERY_INFORMATION,
-                false,
-                target.Id);
-            if (hProc == IntPtr.Zero)
-            {
-                return false;
-            }
-
+            Process[] candidates = null;
             try
             {
-                ProcessModule mainMod = target.MainModule;
-                uint modBase = (uint)mainMod.BaseAddress.ToInt32();
-                byte[] headerBytes = ReadBytesRaw(hProc, modBase, 0x1000);
-                if (headerBytes == null)
+                candidates = Process.GetProcessesByName("generalszh");
+                if (candidates == null || candidates.Length == 0)
                 {
-                    NativeMethods.CloseHandle(hProc);
-                    return false;
-                }
-
-                PeLayout pe = AobScanner.ParsePeHeader(headerBytes);
-                CodeSectionInfo textSec = default(CodeSectionInfo);
-                bool foundText = false;
-                for (int i = 0; i < pe.Sections.Count; i++)
-                {
-                    if (pe.Sections[i].Name == ".text")
+                    string origExe = DetectOriginalExeProcess();
+                    if (origExe != null)
                     {
-                        textSec = pe.Sections[i];
-                        foundText = true;
-                        break;
+                        AttachFailure = AttachFailureReason.OriginalExeDetected;
+                        DetectedUnsupportedExe = origExe;
                     }
-                }
-                if (!foundText && pe.Sections.Count > 0)
-                {
-                    textSec = pe.Sections[0];
-                    foundText = true;
-                }
-                if (!foundText)
-                {
-                    NativeMethods.CloseHandle(hProc);
+                    else
+                    {
+                        AttachFailure = AttachFailureReason.Waiting;
+                        DetectedUnsupportedExe = null;
+                    }
                     return false;
                 }
 
-                uint textVa = modBase + textSec.VirtualAddress;
-                int textSize = (int)Math.Max(textSec.VirtualSize, textSec.RawSize);
-                if (textSize <= 0 || textSize > 32 * 1024 * 1024)
+                Process target = candidates[0];
+                IntPtr hProc = NativeMethods.OpenProcess(
+                    NativeMethods.PROCESS_VM_READ | NativeMethods.PROCESS_VM_WRITE | NativeMethods.PROCESS_VM_OPERATION | NativeMethods.PROCESS_QUERY_INFORMATION,
+                    false,
+                    target.Id);
+                if (hProc == IntPtr.Zero)
                 {
-                    NativeMethods.CloseHandle(hProc);
+                    AttachFailure = AttachFailureReason.IncompatibleZhExe;
+                    DetectedUnsupportedExe = "generalszh.exe";
                     return false;
                 }
 
-                byte[] codeBuf = ReadMemoryChunked(hProc, textVa, textSize);
-                SignatureSet sigs = SignatureDefinitions.ResolveFromBuffer(codeBuf, textVa);
-                if (!sigs.IsReady)
+                try
+                {
+                    ProcessModule mainMod = target.MainModule;
+                    uint modBase = (uint)mainMod.BaseAddress.ToInt32();
+                    byte[] headerBytes = ReadBytesRaw(hProc, modBase, 0x1000);
+                    if (headerBytes == null)
+                    {
+                        NativeMethods.CloseHandle(hProc);
+                        AttachFailure = AttachFailureReason.IncompatibleZhExe;
+                        DetectedUnsupportedExe = "generalszh.exe";
+                        return false;
+                    }
+
+                    PeLayout pe = AobScanner.ParsePeHeader(headerBytes);
+                    CodeSectionInfo textSec = default(CodeSectionInfo);
+                    bool foundText = false;
+                    for (int i = 0; i < pe.Sections.Count; i++)
+                    {
+                        if (pe.Sections[i].Name == ".text")
+                        {
+                            textSec = pe.Sections[i];
+                            foundText = true;
+                            break;
+                        }
+                    }
+                    if (!foundText && pe.Sections.Count > 0)
+                    {
+                        textSec = pe.Sections[0];
+                        foundText = true;
+                    }
+                    if (!foundText)
+                    {
+                        NativeMethods.CloseHandle(hProc);
+                        AttachFailure = AttachFailureReason.IncompatibleZhExe;
+                        DetectedUnsupportedExe = "generalszh.exe";
+                        return false;
+                    }
+
+                    uint textVa = modBase + textSec.VirtualAddress;
+                    int textSize = (int)Math.Max(textSec.VirtualSize, textSec.RawSize);
+                    if (textSize <= 0 || textSize > 32 * 1024 * 1024)
+                    {
+                        NativeMethods.CloseHandle(hProc);
+                        AttachFailure = AttachFailureReason.IncompatibleZhExe;
+                        DetectedUnsupportedExe = "generalszh.exe";
+                        return false;
+                    }
+
+                    byte[] codeBuf = ReadMemoryChunked(hProc, textVa, textSize);
+                    SignatureSet sigs = SignatureDefinitions.ResolveFromBuffer(codeBuf, textVa);
+                    if (!sigs.IsReady)
+                    {
+                        NativeMethods.CloseHandle(hProc);
+                        AttachFailure = AttachFailureReason.IncompatibleZhExe;
+                        DetectedUnsupportedExe = "generalszh.exe";
+                        return false;
+                    }
+
+                    AttachedPid = target.Id;
+                    ProcessHandle = hProc;
+                    Signatures = sigs;
+                    AttachFailure = AttachFailureReason.None;
+                    DetectedUnsupportedExe = null;
+                    InitPatchLists();
+                    return true;
+                }
+                catch
                 {
                     NativeMethods.CloseHandle(hProc);
+                    AttachFailure = AttachFailureReason.IncompatibleZhExe;
+                    DetectedUnsupportedExe = "generalszh.exe";
                     return false;
                 }
-
-                AttachedPid = target.Id;
-                ProcessHandle = hProc;
-                Signatures = sigs;
-                InitPatchLists();
-                return true;
             }
-            catch
+            finally
             {
-                NativeMethods.CloseHandle(hProc);
-                return false;
+                DisposeProcessArray(candidates);
             }
         }
 
@@ -2030,6 +2141,355 @@ namespace ZhCommunityTrainer
         }
     }
 
+    internal static class UiText
+    {
+#if LANG_EN
+        public const string UiFontName = "Segoe UI";
+        public const string MainWindowTitle = "Zero Hour · Community Trainer";
+        public const string DefaultFooterMsg = "Single-player Campaign / Skirmish only (Online causes CRC mismatch)";
+
+        public static readonly string[] ThemeItems = new string[] { "Dark", "Light", "System" };
+        public static readonly string[] ScopeItems = new string[] { "Self", "All" };
+        public static readonly string[] GenComboTags = new string[] { "+200M Cash", "Inf. Power", "5-Star Gen", "+25 Points" };
+
+        public const string CardUnitTitle = "Unit Mods";
+        public const string CardUnitSub = "Left-Click / Box Select";
+        public const string BtnClearTrackedFmt = "Tracked {0} · Clear";
+        public const string MsgNeedAttach = "Failed: generalszh.exe not attached.";
+        public const string MsgClearedTracked = "Cleared single-unit boost tracking list.";
+
+        public const string F1Title = "Unit Boost";
+        public const string F1Sub = "God Mode · Ammo · 3-Star";
+        public const string F2Title = "Weaken Unit";
+        public const string F2Sub = "Set target HP to 1";
+
+        public const string ChipGodMode = "God Mode";
+        public const string ChipInfAmmo = "Inf. Ammo";
+        public const string ChipFastRank = "3-Star Kill";
+        public const string ChipFastRankDesc = "3-Star on next kill";
+
+        public const string CardGenTitle = "General & Resources";
+        public const string CardGenRightHint = "Active In Match";
+        public const string F5Title = "General All-in-One";
+        public const string SubResTitle = "Resources";
+        public const string SubResRight = "Cash / Power";
+        public const string BtnAddMoneyTitle = "Cash +200M";
+        public const string BtnAddMoneyTag = "Once";
+        public const string BtnInfPowerTitle = "Inf. Power";
+        public const string SubRankTitle = "General";
+        public const string SubRankRight = "Rank / Pts";
+        public const string BtnFiveStarTitle = "5-Star General";
+        public const string BtnGenPtsTitle = "Gen Points +25";
+
+        public const string CardGlobalTitle = "Global Toggles";
+        public const string CardGlobalRightHint = "Toggle · Auto Restore";
+        public const string ScopeLabel = "Target";
+        public const string ScopeSelfMsg = "Shift+M Target: Self Only (for F3 / F4 / Fast Produce)";
+        public const string ScopeAllMsg = "Shift+M Target: All Players (incl. AI; F6 fog is local only)";
+
+        public const string RowF3Title = "Fast Build";
+        public const string RowF3Sub = "Instant & full-HP buildings";
+        public const string RowF4Title = "Infinite Ammo";
+        public const string RowF4Sub = "No weapon ammo consumption";
+        public const string RowF6Title = "Reveal Map";
+        public const string RowF6Sub = "Clear shroud anytime";
+        public const string RowProdTitle = "Fast Produce";
+        public const string RowProdSub = "Instant units & upgrades";
+
+        public const string ChkSubHotkeys = "Single Keys [\\P;',.]";
+        public const string ChkSubHotkeysOn = "Enabled single-key shortcuts";
+        public const string ChkSubHotkeysOff = "Disabled single-key shortcuts (anti-typing clash)";
+        public const string ChkSound = "Audio Cues";
+        public const string ChkSoundOn = "Enabled audio feedback";
+        public const string ChkSoundOff = "Muted audio feedback";
+        public const string BtnRestoreAll = "Restore All Patches";
+        public const string MsgRestoreNeedAttach = "generalszh.exe not attached; nothing to restore.";
+        public const string MsgRestoredAll = "Restored all memory patches and locks.";
+        public const string BottomRightReadyFmt = "v2026-12-11 · AOB {0}/13 Ready";
+        public const string BottomRightWaiting = "v2026-12-11 · AOB Waiting";
+
+        public const string StatusAttachedMatch = "Attached generalszh.exe · In Match";
+        public const string StatusAttachedMenu = "Attached generalszh.exe · In Menu";
+        public const string StatusOrigExeFmt = "Original {0} detected · Unsupported";
+        public const string StatusIncompatZh = "generalszh.exe detected · Incompatible";
+        public const string StatusWaiting = "Waiting for generalszh.exe...";
+        public const string PillRankLabel = "Rank";
+        public const string PillRankValFmt = "{0} · {1} pts";
+        public const string PillPowerLabel = "Power";
+        public const string PillPowerLocked = "+9999 (Locked)";
+        public const string PillMoneyLabel = "Cash";
+
+        public const string HintAttachedMenu = "Enter Campaign / Skirmish to show live cash, power & rank";
+        public const string HintOrigExe = "Only supports TheSuperHackers generalszh.exe (not original)";
+        public const string HintIncompatZh = "AOB mismatch; use TheSuperHackers Community Edition";
+        public const string HintWaiting = "Requires TheSuperHackers generalszh.exe; hotkeys auto-unlock";
+
+        public const string MsgSubDisabledClick = "Single-key shortcuts disabled (re-enable at bottom-right).";
+        public const string MsgF3On = "F3 Fast Build: Enabled";
+        public const string MsgF3Off = "F3 Fast Build: Disabled & restored";
+        public const string MsgF3Fail = "F3 Fast Build failed: game not attached.";
+        public const string MsgF4On = "F4 Infinite Ammo: Enabled";
+        public const string MsgF4Off = "F4 Infinite Ammo: Disabled & restored";
+        public const string MsgF4Fail = "F4 Infinite Ammo failed: game not attached.";
+        public const string MsgF6On = "F6 Reveal Map: Enabled";
+        public const string MsgF6Off = "F6 Reveal Map: Disabled & restored";
+        public const string MsgF6Fail = "F6 Reveal Map failed: game not attached.";
+        public const string MsgProdOn = "Shift+F Fast Produce: Enabled";
+        public const string MsgProdOff = "Shift+S Normal Produce: Restored";
+        public const string MsgProdFail = "Fast Produce failed: game not attached.";
+        public const string MsgSingleFailFmt = "{0} failed: generalszh.exe not attached.";
+        public const string MsgSingleOkFmt = "{0} enabled {2} on {1} unit(s)";
+        public const string MsgSingleNoneFmt = "{0} No unit selected";
+        public const string MsgPowerFailAttach = "' Inf. Power failed: generalszh.exe not attached.";
+        public const string MsgPowerFailMatch = "' Inf. Power failed: enter a match first.";
+        public const string MsgPowerOn = "' Locked Infinite Power (+9999)";
+        public const string MsgPowerOff = "' Unlocked Power";
+        public const string MsgF1FailAttach = "F1 Unit Boost failed: generalszh.exe not attached.";
+        public const string MsgF1OkFmt = "F1 Unit Boost: Boosted {0} selected target(s)";
+        public const string MsgF1None = "F1 Unit Boost: Select units or buildings first";
+        public const string MsgF2FailAttach = "F2 Weaken Unit failed: generalszh.exe not attached.";
+        public const string MsgF2OkFmt = "F2 Weaken Unit: Set {0} target(s) to 1 HP";
+        public const string MsgF2None = "F2 Weaken Unit: Select target units or buildings first";
+        public const string MsgF5FailAttach = "F5 General Boost failed: generalszh.exe not attached.";
+        public const string MsgF5Ok = "F5 General Boost: +200M Cash + Inf. Power + 5-Star + 25 Pts";
+        public const string MsgF5FailMatch = "F5 General Boost failed: enter a match first.";
+        public const string MsgMoneyFailAttach = "; Cash +200M failed: generalszh.exe not attached.";
+        public const string MsgMoneyOk = "; Added 200,000,000 Cash (unlocked, spends naturally)";
+        public const string MsgNeedMatch = "Failed: enter a match first.";
+        public const string MsgFiveStarFailAttach = ", 5-Star General failed: generalszh.exe not attached.";
+        public const string MsgFiveStarOk = ", Maxed general XP; next build or kill hits 5-Star";
+        public const string MsgGenPtsFailAttach = ". Gen Points +25 failed: generalszh.exe not attached.";
+        public const string MsgGenPtsOk = ". Added 25 General Upgrade Points";
+
+        public const string HelpTitle = "Guide & Hotkey Reference";
+        public const string HelpCredit = "Reference by Kayb.S  ·  Community ed. by Mr.chen";
+        public const string HelpInfoTitle = "Requirements & Notes (Tested: weekly-2026-12-11)";
+        public const string HelpInfoTargetPrefix = "• Target: ";
+        public const string HelpInfoTargetBody = "TheSuperHackers generalszh.exe (Original Generals.exe unsupported).";
+        public const string HelpInfoRepoUrl = "https://github.com/TheSuperHackers/GeneralsGameCode";
+        public const string HelpInfoLine2 = "• Design: AOB auto-scan, standalone green exe, zero runtime dependencies.";
+        public const string HelpInfoLine3 = "• Scope: Single-player Campaign / Skirmish only; online play triggers CRC desync.";
+        public const string HelpInfoLine4 = "• Usage: Click or box-select units (no double-click); exit auto-restores patches & fog.";
+        public const string HelpSecMain = "Main Hotkeys (Active when game window is focused)";
+        public const string HelpSecSub = "Single-Key Shortcuts (Toggle off at bottom-right while chatting)";
+        public const string HelpSecSound = "Audio Cue Guide";
+        public const string HelpBtnOk = "Got It";
+        public const string MenuCopy = "Copy (Ctrl+C)";
+        public const string MenuSelectAll = "Select All (Ctrl+A)";
+
+        public static string[,] GetHelpMainRows()
+        {
+            return new string[,]
+            {
+                { "F1", "Boost Selected (God Mode + Inf. Ammo + 3-Star Kill)" },
+                { "F2", "Weaken Selected (Set target HP to 1 & remove God Mode)" },
+                { "F3", "Toggle Fast Build (Instant & full-HP buildings)" },
+                { "F4", "Toggle Infinite Ammo (No weapon ammo consumption)" },
+                { "F5", "General Boost (+200M Cash + Inf. Power + 5-Star + 25 Pts)" },
+                { "F6", "Toggle Reveal Map (Anytime in/before match, local only)" },
+                { "Shift+F / S", "Enable Fast Produce (Units & tech) / Restore normal" },
+                { "Shift+M", "Switch Target Scope (Self / All for F3, F4 & Fast Produce)" }
+            };
+        }
+
+        public static string[,] GetHelpSubRows()
+        {
+            return new string[,]
+            {
+                { "[", "God Mode", "Unit" },
+                { "\\", "Infinite Ammo", "Unit" },
+                { "P", "3-Star on Next Kill", "Unit" },
+                { ";", "Cash +200M", "Resource" },
+                { "'", "Lock Infinite Power", "Resource" },
+                { ",", "5-Star General", "Rank" },
+                { ".", "+25 General Upgrade Points", "Rank" }
+            };
+        }
+
+        public static string[,] GetHelpSoundCards()
+        {
+            return new string[,]
+            {
+                { "Confirm Tone", "Enable / boost / cash" },
+                { "Downward Chime", "Disable / clear / restore" },
+                { "Low Alert", "No selection / not in match" }
+            };
+        }
+#else
+        public const string UiFontName = "Microsoft YaHei UI";
+        public const string MainWindowTitle = "绝命时刻 · 社区版修改器";
+        public const string DefaultFooterMsg = "提示：仅限单人战役 / 遭遇战（联机将触发 CRC 不同步）";
+
+        public static readonly string[] ThemeItems = new string[] { "暗色", "亮色", "跟随系统" };
+        public static readonly string[] ScopeItems = new string[] { "仅自己", "全局" };
+        public static readonly string[] GenComboTags = new string[] { "+2亿金钱", "无限电力", "五星上将", "+25点数" };
+
+        public const string CardUnitTitle = "单位修改";
+        public const string CardUnitSub = "左键选中 / 框选";
+        public const string BtnClearTrackedFmt = "追踪 {0} · 清空";
+        public const string MsgNeedAttach = "操作失败：尚未附加 generalszh.exe。";
+        public const string MsgClearedTracked = "已清空单选强化追踪列表。";
+
+        public const string F1Title = "单位强化";
+        public const string F1Sub = "无敌 · 弹药 · 升三星";
+        public const string F2Title = "单位弱化";
+        public const string F2Sub = "选中目标降至 1 血";
+
+        public const string ChipGodMode = "无敌满血";
+        public const string ChipInfAmmo = "无限弹药";
+        public const string ChipFastRank = "快速升三星";
+        public const string ChipFastRankDesc = "下次击杀升三星";
+
+        public const string CardGenTitle = "将军与资源";
+        public const string CardGenRightHint = "进入局内后生效";
+        public const string F5Title = "将军一键强化";
+        public const string SubResTitle = "资源";
+        public const string SubResRight = "金钱 / 电力";
+        public const string BtnAddMoneyTitle = "金钱 +2亿";
+        public const string BtnAddMoneyTag = "单次";
+        public const string BtnInfPowerTitle = "无限电力";
+        public const string SubRankTitle = "军衔";
+        public const string SubRankRight = "上将 / 点数";
+        public const string BtnFiveStarTitle = "晋级五星上将";
+        public const string BtnGenPtsTitle = "将军点数 +25";
+
+        public const string CardGlobalTitle = "全局开关";
+        public const string CardGlobalRightHint = "开启生效 · 关闭还原";
+        public const string ScopeLabel = "生效对象";
+        public const string ScopeSelfMsg = "Shift+M 生效对象：仅自己（作用于 F3 / F4 / 快速建造）";
+        public const string ScopeAllMsg = "Shift+M 生效对象：全局（含电脑玩家，F6 迷雾仅影响本机）";
+
+        public const string RowF3Title = "快速建设";
+        public const string RowF3Sub = "建筑秒建且直接满血";
+        public const string RowF4Title = "弹药不减";
+        public const string RowF4Sub = "武器弹药不消耗";
+        public const string RowF6Title = "去战争迷雾";
+        public const string RowF6Sub = "全图视野随时开关";
+        public const string RowProdTitle = "快速建造";
+        public const string RowProdSub = "出兵与科技升级秒完成";
+
+        public const string ChkSubHotkeys = "单键热键 [\\P;',.]";
+        public const string ChkSubHotkeysOn = "已启用单键子热键";
+        public const string ChkSubHotkeysOff = "已关闭单键子热键（防止聊天打字误触）";
+        public const string ChkSound = "操作提示音";
+        public const string ChkSoundOn = "已启用操作提示音";
+        public const string ChkSoundOff = "已关闭操作提示音";
+        public const string BtnRestoreAll = "一键还原全部";
+        public const string MsgRestoreNeedAttach = "尚未附加 generalszh.exe，无需还原。";
+        public const string MsgRestoredAll = "已还原全部代码补丁与锁定状态。";
+        public const string BottomRightReadyFmt = "v2026-12-11 · AOB {0}/13 就绪";
+        public const string BottomRightWaiting = "v2026-12-11 · AOB 等待附加";
+
+        public const string StatusAttachedMatch = "已附加 generalszh.exe · 局内就绪";
+        public const string StatusAttachedMenu = "已附加 generalszh.exe · 主菜单中";
+        public const string StatusOrigExeFmt = "检测到原版 {0} · 不支持";
+        public const string StatusIncompatZh = "检测到 generalszh.exe · 版本不兼容";
+        public const string StatusWaiting = "等待 generalszh.exe 启动...";
+        public const string PillRankLabel = "军衔";
+        public const string PillRankValFmt = "{0} · {1} 点";
+        public const string PillPowerLabel = "电力";
+        public const string PillPowerLocked = "+9999 (锁定)";
+        public const string PillMoneyLabel = "金钱";
+
+        public const string HintAttachedMenu = "进入单人战役 / 遭遇战后自动显示金钱、电力与军衔数据";
+        public const string HintOrigExe = "仅支持 TheSuperHackers 开源社区版 generalszh.exe，请勿使用原版";
+        public const string HintIncompatZh = "特征码未匹配，请确认使用 TheSuperHackers 开源社区版";
+        public const string HintWaiting = "需 TheSuperHackers 开源社区版 generalszh.exe，附加后自动解锁热键";
+
+        public const string MsgSubDisabledClick = "已关闭单键子热键（可在右下角重新勾选启用）。";
+        public const string MsgF3On = "F3 快速建设：已开启";
+        public const string MsgF3Off = "F3 快速建设：已关闭并还原";
+        public const string MsgF3Fail = "F3 快速建设操作失败：尚未附加游戏。";
+        public const string MsgF4On = "F4 弹药不减：已开启";
+        public const string MsgF4Off = "F4 弹药不减：已关闭并还原";
+        public const string MsgF4Fail = "F4 弹药不减操作失败：尚未附加游戏。";
+        public const string MsgF6On = "F6 去战争迷雾：已开启";
+        public const string MsgF6Off = "F6 去战争迷雾：已关闭并还原";
+        public const string MsgF6Fail = "F6 去战争迷雾操作失败：尚未附加游戏。";
+        public const string MsgProdOn = "Shift+F 快速建造：已开启";
+        public const string MsgProdOff = "Shift+S 正常建造：已恢复";
+        public const string MsgProdFail = "快速建造操作失败：尚未附加游戏。";
+        public const string MsgSingleFailFmt = "{0} 操作失败：尚未附加 generalszh.exe。";
+        public const string MsgSingleOkFmt = "{0} 选中 {1} 个单位已开启{2}";
+        public const string MsgSingleNoneFmt = "{0} 当前未选中单位";
+        public const string MsgPowerFailAttach = "' 无限电力操作失败：尚未附加 generalszh.exe。";
+        public const string MsgPowerFailMatch = "' 无限电力操作失败：请先进入一局游戏。";
+        public const string MsgPowerOn = "' 已开启锁定无限电力（+9999）";
+        public const string MsgPowerOff = "' 已取消锁定电力";
+        public const string MsgF1FailAttach = "F1 单位强化操作失败：尚未附加 generalszh.exe。";
+        public const string MsgF1OkFmt = "F1 单位强化成功：已强化选中的 {0} 个目标";
+        public const string MsgF1None = "F1 单位强化：请先选中单位或建筑";
+        public const string MsgF2FailAttach = "F2 单位弱化操作失败：尚未附加 generalszh.exe。";
+        public const string MsgF2OkFmt = "F2 单位弱化成功：已将 {0} 个目标降至 1 血";
+        public const string MsgF2None = "F2 单位弱化：请先选中目标单位或建筑";
+        public const string MsgF5FailAttach = "F5 将军强化操作失败：尚未附加 generalszh.exe。";
+        public const string MsgF5Ok = "F5 将军强化：+2亿金钱 + 无限电力 + 五星上将 + 25点数";
+        public const string MsgF5FailMatch = "F5 将军强化操作失败：请先进入一局游戏。";
+        public const string MsgMoneyFailAttach = "; 金钱 +2亿操作失败：尚未附加 generalszh.exe。";
+        public const string MsgMoneyOk = "; 已增加 200,000,000 金钱（不锁定，可自然消耗）";
+        public const string MsgNeedMatch = "操作失败：请先进入一局游戏。";
+        public const string MsgFiveStarFailAttach = ", 晋级五星上将操作失败：尚未附加 generalszh.exe。";
+        public const string MsgFiveStarOk = ", 已填满将军经验，下一次建兵或击杀即升五星";
+        public const string MsgGenPtsFailAttach = ". 将军点数 +25 操作失败：尚未附加 generalszh.exe。";
+        public const string MsgGenPtsOk = ". 已增加 25 将军升级点数";
+
+        public const string HelpTitle = "使用说明与快捷键速查";
+        public const string HelpCredit = "参考 by Kayb.S  ·  社区版 by Mr.chen";
+        public const string HelpInfoTitle = "运行要求与特性说明（已测适配 weekly-2026-12-11）";
+        public const string HelpInfoTargetPrefix = "• 适配对象：";
+        public const string HelpInfoTargetBody = "TheSuperHackers 开源社区版 generalszh.exe（不支持原版 Generals.exe）。";
+        public const string HelpInfoRepoUrl = "https://github.com/TheSuperHackers/GeneralsGameCode";
+        public const string HelpInfoLine2 = "• 技术特性：基于 AOB 特征码自动定位，单文件绿色运行，无需额外运行库。";
+        public const string HelpInfoLine3 = "• 使用范围：仅限单人战役 / 遭遇战，联机修改内存会触发 CRC 不同步。";
+        public const string HelpInfoLine4 = "• 操作说明：选中强化/弱化无需双击，左键点选/框选后按热键；退出自动还原代码与迷雾。";
+        public const string HelpSecMain = "主功能快捷键（游戏窗口位于前台时响应）";
+        public const string HelpSecSub = "单项微调快捷键（防打字冲突可在主界面右下角关闭）";
+        public const string HelpSecSound = "提示音说明";
+        public const string HelpBtnOk = "知道了";
+        public const string MenuCopy = "复制 (Ctrl+C)";
+        public const string MenuSelectAll = "全选 (Ctrl+A)";
+
+        public static string[,] GetHelpMainRows()
+        {
+            return new string[,]
+            {
+                { "F1", "单位强化（无敌满血 + 无限弹药 + 下次击杀直达三星）" },
+                { "F2", "单位弱化（选中目标降至 1 血并取消无敌）" },
+                { "F3", "快速建设开关（建造建筑秒完成且直接满血）" },
+                { "F4", "弹药不减开关（武器弹药不消耗）" },
+                { "F5", "将军强化（+2亿金钱 + 无限电力 + 五星上将 + 25点数）" },
+                { "F6", "去战争迷雾开关（开局前后均可随时开关，仅影响本机视野）" },
+                { "Shift+F / S", "开启快速建造（出兵与科技秒完成） / 恢复正常建造" },
+                { "Shift+M", "切换生效对象（仅自己 / 全局，作用于 F3、F4 与快速建造）" }
+            };
+        }
+
+        public static string[,] GetHelpSubRows()
+        {
+            return new string[,]
+            {
+                { "[", "无敌满血", "单位" },
+                { "\\", "无限弹药", "单位" },
+                { "P", "快速升三星", "单位" },
+                { ";", "金钱 +2亿", "资源" },
+                { "'", "无限电力锁定", "资源" },
+                { ",", "晋级五星上将", "军衔" },
+                { ".", "+25 将军升级点数", "军衔" }
+            };
+        }
+
+        public static string[,] GetHelpSoundCards()
+        {
+            return new string[,]
+            {
+                { "系统提示音", "开启功能 / 强化与金钱生效" },
+                { "下行双音", "关闭开关 / 清空 / 一键还原" },
+                { "低音提示", "未选中单位或未进入局内" }
+            };
+        }
+#endif
+    }
+
     internal static class UiDraw
     {
         public static GraphicsPath CreateRoundRect(Rectangle r, int radius)
@@ -2120,7 +2580,7 @@ namespace ZhCommunityTrainer
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
             BackColor = Color.Transparent;
             Cursor = Cursors.Hand;
-            Font = new Font("Microsoft YaHei UI", 8.0f, FontStyle.Bold);
+            Font = new Font(UiText.UiFontName, 8.0f, FontStyle.Bold);
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
@@ -2244,7 +2704,7 @@ namespace ZhCommunityTrainer
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
             BackColor = Color.Transparent;
             Cursor = Cursors.Hand;
-            Font = new Font("Microsoft YaHei UI", 8.25f, FontStyle.Regular);
+            Font = new Font(UiText.UiFontName, 8.25f, FontStyle.Regular);
         }
 
         protected override void OnMouseEnter(EventArgs e)
@@ -2406,10 +2866,11 @@ namespace ZhCommunityTrainer
     internal sealed class HelpDialogForm : Form
     {
         private readonly ThemePalette _pal;
-        private readonly Font _fontBold = new Font("Microsoft YaHei UI", 8.75f, FontStyle.Bold);
-        private readonly Font _fontNorm = new Font("Microsoft YaHei UI", 8.25f, FontStyle.Regular);
+        private readonly Font _fontBold = new Font(UiText.UiFontName, 8.75f, FontStyle.Bold);
+        private readonly Font _fontNorm = new Font(UiText.UiFontName, 8.25f, FontStyle.Regular);
         private readonly Font _fontMono = new Font("Consolas", 8.25f, FontStyle.Bold);
-        private readonly Font _fontTitle = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold);
+        private readonly Font _fontTitle = new Font(UiText.UiFontName, 9.5f, FontStyle.Bold);
+        private readonly Font _fontSmall = new Font(UiText.UiFontName, 7.5f, FontStyle.Regular);
 
         public HelpDialogForm(ThemePalette pal)
         {
@@ -2418,7 +2879,7 @@ namespace ZhCommunityTrainer
             StartPosition = FormStartPosition.CenterParent;
             ShowInTaskbar = false;
             AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new Size(556, 678);
+            ClientSize = new Size(556, 732);
             BackColor = pal.WinBg;
             KeyPreview = true;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
@@ -2461,13 +2922,13 @@ namespace ZhCommunityTrainer
                 }
                 using (SolidBrush br = new SolidBrush(_pal.Text))
                 {
-                    g.DrawString("使用说明与快捷键速查", _fontTitle, br, 34, 12);
+                    g.DrawString(UiText.HelpTitle, _fontTitle, br, 34, 12);
                 }
                 using (SolidBrush brCredit = new SolidBrush(_pal.TextMuted))
                 using (StringFormat sf = new StringFormat())
                 {
                     sf.Alignment = StringAlignment.Far;
-                    g.DrawString("原作者 by Kayb.S  ·  社区版 mr.chen", _fontNorm, brCredit, titleBar.Width - 46, 13, sf);
+                    g.DrawString(UiText.HelpCredit, _fontNorm, brCredit, titleBar.Width - 46, 13, sf);
                 }
                 using (Pen borderPen = new Pen(_pal.Border))
                 {
@@ -2502,30 +2963,110 @@ namespace ZhCommunityTrainer
             int y = 12;
             int w = scroll.ClientSize.Width - 28;
 
-            // Section 1: Notice + AOB explanation
+            // Section 1: Notice + AOB explanation (selectable & copyable RichTextBox)
             SurfaceBox infoCard = new SurfaceBox();
             infoCard.Palette = _pal;
             infoCard.Location = new Point(14, y);
-            infoCard.Size = new Size(w, 92);
+            infoCard.Size = new Size(w, 144);
             infoCard.PaintOverlay = delegate(Graphics g, ThemePalette pal, Rectangle r)
             {
                 UiDraw.FillRoundRect(g, pal.BlueBg, r, 10);
                 UiDraw.DrawRoundRect(g, pal.BlueBorder, r, 10, 1.0f);
-                using (SolidBrush brTitle = new SolidBrush(pal.BlueText))
-                using (SolidBrush brText = new SolidBrush(pal.Text))
-                {
-                    g.DrawString("运行要求与特性说明", _fontBold, brTitle, 12, 9);
-                    g.DrawString("• 基于 AOB 特征码自动定位，适配开源社区版 generalszh.exe，单文件免运行库。", _fontNorm, brText, 12, 30);
-                    g.DrawString("• 仅限单人战役 / 遭遇战，联机修改内存会触发 CRC 不同步。", _fontNorm, brText, 12, 49);
-                    g.DrawString("• 选中强化/弱化无需双击，左键点选/框选后按热键；退出自动还原代码与迷雾。", _fontNorm, brText, 12, 68);
-                }
             };
             scroll.Controls.Add(infoCard);
-            y += 102;
+
+            RichTextBox infoBox = new RichTextBox();
+            infoBox.BorderStyle = BorderStyle.None;
+            infoBox.BackColor = _pal.BlueBg;
+            infoBox.ForeColor = _pal.Text;
+            infoBox.Font = _fontNorm;
+            infoBox.ReadOnly = true;
+            infoBox.TabStop = false;
+            infoBox.WordWrap = false;
+            infoBox.DetectUrls = false;
+            infoBox.ScrollBars = RichTextBoxScrollBars.None;
+            infoBox.ShortcutsEnabled = true;
+            infoBox.Cursor = Cursors.IBeam;
+            infoBox.Location = new Point(12, 8);
+            infoBox.Size = new Size(w - 24, 128);
+            infoCard.Controls.Add(infoBox);
+
+            Color redMark = _pal.IsDark ? Color.FromArgb(248, 113, 113) : _pal.RedText;
+            int line1Start = 0;
+            int bodyStart = 0;
+            int urlStart = 0;
+            int restStart = 0;
+
+            MethodInvoker populateInfoBox = delegate
+            {
+                infoBox.Clear();
+                infoBox.AppendText(UiText.HelpInfoTitle + "\n");
+                line1Start = infoBox.TextLength;
+                infoBox.AppendText(UiText.HelpInfoTargetPrefix);
+                bodyStart = infoBox.TextLength;
+                infoBox.AppendText(UiText.HelpInfoTargetBody + "\n");
+                urlStart = infoBox.TextLength;
+                infoBox.AppendText(UiText.HelpInfoRepoUrl + "\n");
+                restStart = infoBox.TextLength;
+                infoBox.AppendText(UiText.HelpInfoLine2 + "\n" + UiText.HelpInfoLine3 + "\n" + UiText.HelpInfoLine4);
+
+                infoBox.Select(0, UiText.HelpInfoTitle.Length);
+                infoBox.SelectionFont = _fontBold;
+                infoBox.SelectionColor = _pal.BlueText;
+
+                infoBox.Select(line1Start, urlStart - line1Start);
+                infoBox.SelectionFont = _fontNorm;
+                infoBox.SelectionColor = redMark;
+
+                infoBox.Select(urlStart, UiText.HelpInfoRepoUrl.Length);
+                infoBox.SelectionFont = new Font(_fontNorm, FontStyle.Underline);
+                infoBox.SelectionColor = _pal.BlueText;
+
+                infoBox.Select(restStart, infoBox.TextLength - restStart);
+                infoBox.SelectionFont = _fontNorm;
+                infoBox.SelectionColor = _pal.Text;
+
+                int baseOriginX = infoBox.GetPositionFromCharIndex(line1Start).X;
+                int targetBodyX = infoBox.GetPositionFromCharIndex(bodyStart).X;
+                int urlIndent = Math.Max(0, targetBodyX - baseOriginX);
+                infoBox.Select(urlStart, UiText.HelpInfoRepoUrl.Length);
+                infoBox.SelectionIndent = urlIndent;
+                infoBox.Select(0, 0);
+            };
+            infoBox.HandleCreated += delegate { populateInfoBox(); };
+
+            ContextMenuStrip rtbMenu = new ContextMenuStrip();
+            ToolStripMenuItem miCopy = new ToolStripMenuItem(UiText.MenuCopy);
+            miCopy.Click += delegate { if (infoBox.SelectionLength > 0) infoBox.Copy(); };
+            ToolStripMenuItem miSelectAll = new ToolStripMenuItem(UiText.MenuSelectAll);
+            miSelectAll.Click += delegate { infoBox.SelectAll(); };
+            rtbMenu.Opening += delegate { miCopy.Enabled = infoBox.SelectionLength > 0; };
+            rtbMenu.Items.Add(miCopy);
+            rtbMenu.Items.Add(miSelectAll);
+            infoBox.ContextMenuStrip = rtbMenu;
+
+            infoBox.MouseMove += delegate(object sender, MouseEventArgs me)
+            {
+                int idx = infoBox.GetCharIndexFromPosition(me.Location);
+                bool overUrl = (idx >= urlStart && idx < urlStart + UiText.HelpInfoRepoUrl.Length);
+                infoBox.Cursor = overUrl ? Cursors.Hand : Cursors.IBeam;
+            };
+            infoBox.MouseUp += delegate(object sender, MouseEventArgs me)
+            {
+                if (me.Button == MouseButtons.Left && infoBox.SelectionLength == 0)
+                {
+                    int idx = infoBox.GetCharIndexFromPosition(me.Location);
+                    if (idx >= urlStart && idx < urlStart + UiText.HelpInfoRepoUrl.Length)
+                    {
+                        try { Process.Start(UiText.HelpInfoRepoUrl); } catch { }
+                    }
+                }
+            };
+            y += 154;
 
             // Section 2: Main hotkeys
             Label lblMain = new Label();
-            lblMain.Text = "主功能快捷键（游戏窗口位于前台时响应）";
+            lblMain.Text = UiText.HelpSecMain;
             lblMain.Font = _fontBold;
             lblMain.ForeColor = _pal.Text;
             lblMain.Location = new Point(14, y);
@@ -2533,17 +3074,7 @@ namespace ZhCommunityTrainer
             scroll.Controls.Add(lblMain);
             y += 22;
 
-            string[,] mainRows = new string[,]
-            {
-                { "F1", "单位强化（无敌满血 + 无限弹药 + 下次击杀直达三星）" },
-                { "F2", "单位弱化（选中目标降至 1 血并取消无敌）" },
-                { "F3", "快速建设开关（建造建筑秒完成且直接满血）" },
-                { "F4", "弹药不减开关（武器弹药不消耗）" },
-                { "F5", "将军强化（+2亿金钱 + 无限电力 + 五星上将 + 25点数）" },
-                { "F6", "去战争迷雾开关（开局前后均可随时开关，仅影响本机视野）" },
-                { "Shift+F / S", "开启快速建造（出兵与科技秒完成） / 恢复正常建造" },
-                { "Shift+M", "切换生效对象（仅自己 / 全局，作用于 F3、F4 与快速建造）" }
-            };
+            string[,] mainRows = UiText.GetHelpMainRows();
 
             int rowH = 26;
             SurfaceBox mainCard = new SurfaceBox();
@@ -2572,7 +3103,7 @@ namespace ZhCommunityTrainer
 
             // Section 3: Single key hotkeys
             Label lblSub = new Label();
-            lblSub.Text = "单项微调快捷键（防打字冲突可在主界面右下角关闭）";
+            lblSub.Text = UiText.HelpSecSub;
             lblSub.Font = _fontBold;
             lblSub.ForeColor = _pal.Text;
             lblSub.Location = new Point(14, y);
@@ -2580,16 +3111,7 @@ namespace ZhCommunityTrainer
             scroll.Controls.Add(lblSub);
             y += 22;
 
-            string[,] subRows = new string[,]
-            {
-                { "[", "无敌满血", "单位" },
-                { "\\", "无限弹药", "单位" },
-                { "P", "快速升三星", "单位" },
-                { ";", "金钱 +2亿", "资源" },
-                { "'", "无限电力锁定", "资源" },
-                { ",", "晋级五星上将", "军衔" },
-                { ".", "+25 将军升级点数", "军衔" }
-            };
+            string[,] subRows = UiText.GetHelpSubRows();
 
             int colW = (w - 8) / 2;
             for (int i = 0; i < subRows.GetLength(0); i++)
@@ -2626,9 +3148,9 @@ namespace ZhCommunityTrainer
             }
             y += ((subRows.GetLength(0) + 1) / 2) * 30 + 6;
 
-            // Section 4: Audio explanation (NO 'diang' wording)
+            // Section 4: Audio explanation
             Label lblSound = new Label();
-            lblSound.Text = "提示音说明";
+            lblSound.Text = UiText.HelpSecSound;
             lblSound.Font = _fontBold;
             lblSound.ForeColor = _pal.Text;
             lblSound.Location = new Point(14, y);
@@ -2636,12 +3158,7 @@ namespace ZhCommunityTrainer
             scroll.Controls.Add(lblSound);
             y += 22;
 
-            string[,] soundCards = new string[,]
-            {
-                { "系统提示音", "开启功能 / 强化与金钱生效" },
-                { "下行双音", "关闭开关 / 清空 / 一键还原" },
-                { "低音提示", "未选中单位或未进入局内" }
-            };
+            string[,] soundCards = UiText.GetHelpSoundCards();
             int sw = (w - 12) / 3;
             for (int i = 0; i < 3; i++)
             {
@@ -2658,7 +3175,7 @@ namespace ZhCommunityTrainer
                     using (SolidBrush brSub = new SolidBrush(pal.TextDim))
                     {
                         g.DrawString(soundCards[idx, 0], _fontBold, brHead, 8, 7);
-                        g.DrawString(soundCards[idx, 1], new Font("Microsoft YaHei UI", 7.5f), brSub, 8, 25);
+                        g.DrawString(soundCards[idx, 1], _fontSmall, brSub, 8, 25);
                     }
                 };
                 scroll.Controls.Add(sc);
@@ -2689,7 +3206,7 @@ namespace ZhCommunityTrainer
                     StringFormat sf = new StringFormat();
                     sf.Alignment = StringAlignment.Center;
                     sf.LineAlignment = StringAlignment.Center;
-                    g.DrawString("知道了", _fontBold, br, r, sf);
+                    g.DrawString(UiText.HelpBtnOk, _fontBold, br, r, sf);
                 }
             };
             btnOk.Click += delegate { Close(); };
@@ -2740,11 +3257,13 @@ namespace ZhCommunityTrainer
         private ActionControl _btnRestoreAll;
 
         private Panel _bottomBar;
-        private string _footerMsg = "提示：仅限单人战役 / 遭遇战（联机将触发 CRC 不同步）";
+        private string _footerMsg = UiText.DefaultFooterMsg;
         private bool _footerIsWarn;
 
         private bool _attached;
         private bool _inMatch;
+        private GameTrainerBackend.AttachFailureReason _attachFail = GameTrainerBackend.AttachFailureReason.Waiting;
+        private string _detectedExeName = "";
         private uint _liveMoney;
         private int _liveProd;
         private int _liveCons;
@@ -2752,12 +3271,12 @@ namespace ZhCommunityTrainer
         private int _livePts;
         private int _liveSel;
 
-        private readonly Font _fTitle = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold);
-        private readonly Font _fHead = new Font("Microsoft YaHei UI", 8.75f, FontStyle.Bold);
-        private readonly Font _fBtnBig = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold);
-        private readonly Font _fBody = new Font("Microsoft YaHei UI", 8.25f, FontStyle.Regular);
-        private readonly Font _fBodyBold = new Font("Microsoft YaHei UI", 8.25f, FontStyle.Bold);
-        private readonly Font _fSub = new Font("Microsoft YaHei UI", 7.75f, FontStyle.Regular);
+        private readonly Font _fTitle = new Font(UiText.UiFontName, 9.5f, FontStyle.Bold);
+        private readonly Font _fHead = new Font(UiText.UiFontName, 8.75f, FontStyle.Bold);
+        private readonly Font _fBtnBig = new Font(UiText.UiFontName, 9.5f, FontStyle.Bold);
+        private readonly Font _fBody = new Font(UiText.UiFontName, 8.25f, FontStyle.Regular);
+        private readonly Font _fBodyBold = new Font(UiText.UiFontName, 8.25f, FontStyle.Bold);
+        private readonly Font _fSub = new Font(UiText.UiFontName, 7.75f, FontStyle.Regular);
         private readonly Font _fMono = new Font("Consolas", 8.25f, FontStyle.Bold);
 
         private const int VK_SHIFT = 0x10;
@@ -2780,11 +3299,11 @@ namespace ZhCommunityTrainer
 
         public MainForm()
         {
-            Text = "绝命时刻 · 社区版修改器";
+            Text = UiText.MainWindowTitle;
             FormBorderStyle = FormBorderStyle.None;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            Font = new Font("Microsoft YaHei UI", 8.5f);
+            Font = new Font(UiText.UiFontName, 8.5f);
             AutoScaleMode = AutoScaleMode.Dpi;
             ClientSize = new Size(790, 518);
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
@@ -2859,11 +3378,12 @@ namespace ZhCommunityTrainer
                 // Title text
                 using (SolidBrush br = new SolidBrush(_pal.Text))
                 {
-                    g.DrawString("绝命时刻 · 社区版修改器", _fTitle, br, 46, 12);
+                    g.DrawString(UiText.MainWindowTitle, _fTitle, br, 46, 12);
                 }
 
-                // Process pill badge ("generalszh.exe") - NO "AOB 自动定位" pill here
-                Rectangle badge = new Rectangle(216, 10, 106, 22);
+                // Process pill badge ("generalszh.exe") positioned dynamically after title
+                int badgeX = Math.Max(216, (int)Math.Ceiling(46 + g.MeasureString(UiText.MainWindowTitle, _fTitle).Width + 10));
+                Rectangle badge = new Rectangle(badgeX, 10, 106, 22);
                 UiDraw.FillRoundRect(g, _pal.Surface2, badge, 5);
                 UiDraw.DrawRoundRect(g, _pal.Border, badge, 5, 1.0f);
                 using (SolidBrush brMut = new SolidBrush(_pal.TextMuted))
@@ -2883,8 +3403,8 @@ namespace ZhCommunityTrainer
 
             // Theme selector inside titlebar, slightly right of title/process badge (暗色 | 亮色 | 跟随系统)
             _segTheme = new SegmentedControl();
-            _segTheme.Items = new string[] { "暗色", "亮色", "跟随系统" };
-            _segTheme.SelectedIndex = 2; // 跟随系统 default
+            _segTheme.Items = UiText.ThemeItems;
+            _segTheme.SelectedIndex = 2; // Follow System default
             _segTheme.Location = new Point(416, 8);
             _segTheme.Size = new Size(192, 26);
             _segTheme.SelectedIndexChanged += delegate
@@ -2960,7 +3480,7 @@ namespace ZhCommunityTrainer
             _cardUnit.Size = new Size(434, 152);
             _cardUnit.PaintOverlay = delegate(Graphics g, ThemePalette pal, Rectangle r)
             {
-                DrawModuleHeader(g, pal, r, pal.AccentBlue, "单位修改", "左键选中 / 框选");
+                DrawModuleHeader(g, pal, r, pal.AccentBlue, UiText.CardUnitTitle, UiText.CardUnitSub);
             };
             Controls.Add(_cardUnit);
 
@@ -2972,7 +3492,7 @@ namespace ZhCommunityTrainer
                 UiDraw.FillRoundRect(g, hover ? pal.SurfaceHover : pal.Surface2, r, 6);
                 UiDraw.DrawRoundRect(g, pal.Border, r, 6, 1.0f);
                 int total = _backend.InvincibleCount + _backend.AmmoTrackedCount;
-                string txt = string.Format("追踪 {0} · 清空", total);
+                string txt = string.Format(UiText.BtnClearTrackedFmt, total);
                 using (SolidBrush br = new SolidBrush(pal.TextMuted))
                 {
                     StringFormat sf = new StringFormat();
@@ -2985,12 +3505,12 @@ namespace ZhCommunityTrainer
             {
                 if (!_backend.IsAttached)
                 {
-                    SetMessage("操作失败：尚未附加 generalszh.exe。", true);
+                    SetMessage(UiText.MsgNeedAttach, true);
                     _sound.PlayWarn();
                     return;
                 }
                 _backend.ClearTrackedObjects();
-                SetMessage("已清空单选强化追踪列表。", false);
+                SetMessage(UiText.MsgClearedTracked, false);
                 _sound.PlayDisable();
                 _btnClearTracked.Invalidate();
             };
@@ -3008,8 +3528,8 @@ namespace ZhCommunityTrainer
                 using (SolidBrush brT = new SolidBrush(pal.BlueText))
                 using (SolidBrush brS = new SolidBrush(pal.TextMuted))
                 {
-                    g.DrawString("单位强化", _fBtnBig, brT, 12 + kw + 8, 10);
-                    g.DrawString("无敌 · 弹药 · 升三星", _fSub, brS, 12, 35);
+                    g.DrawString(UiText.F1Title, _fBtnBig, brT, 12 + kw + 8, 10);
+                    g.DrawString(UiText.F1Sub, _fSub, brS, 12, 35);
                 }
                 // Shield + icon
                 using (Pen p = new Pen(pal.BlueText, 1.5f))
@@ -3044,8 +3564,8 @@ namespace ZhCommunityTrainer
                 using (SolidBrush brT = new SolidBrush(pal.RedText))
                 using (SolidBrush brS = new SolidBrush(pal.TextMuted))
                 {
-                    g.DrawString("单位弱化", _fBtnBig, brT, 12 + kw + 8, 10);
-                    g.DrawString("选中目标降至 1 血", _fSub, brS, 12, 35);
+                    g.DrawString(UiText.F2Title, _fBtnBig, brT, 12 + kw + 8, 10);
+                    g.DrawString(UiText.F2Sub, _fSub, brS, 12, 35);
                 }
                 // Crosshair icon
                 using (Pen p = new Pen(pal.RedText, 1.5f))
@@ -3062,22 +3582,22 @@ namespace ZhCommunityTrainer
             btnF2.Click += delegate { TriggerF2(); };
             _cardUnit.Controls.Add(btnF2);
 
-            AddSingleUnitChip("[", "无敌满血", 12, 110, 131, delegate
+            AddSingleUnitChip("[", UiText.ChipGodMode, 12, 110, 131, delegate
             {
                 if (!EnsureSubHotkeyEnabledForClick()) return;
-                TriggerSingleUnit(true, false, false, "[", "无敌满血");
+                TriggerSingleUnit(true, false, false, "[", UiText.ChipGodMode);
             });
 
-            AddSingleUnitChip("\\", "无限弹药", 151, 110, 131, delegate
+            AddSingleUnitChip("\\", UiText.ChipInfAmmo, 151, 110, 131, delegate
             {
                 if (!EnsureSubHotkeyEnabledForClick()) return;
-                TriggerSingleUnit(false, true, false, "\\", "无限弹药");
+                TriggerSingleUnit(false, true, false, "\\", UiText.ChipInfAmmo);
             });
 
-            AddSingleUnitChip("P", "快速升三星", 290, 110, 132, delegate
+            AddSingleUnitChip("P", UiText.ChipFastRank, 290, 110, 132, delegate
             {
                 if (!EnsureSubHotkeyEnabledForClick()) return;
-                TriggerSingleUnit(false, false, true, "P", "下次击杀升三星");
+                TriggerSingleUnit(false, false, true, "P", UiText.ChipFastRankDesc);
             });
 
             // Card 2: 将军与资源 (y=268, h=214 -> bottom=482)
@@ -3086,7 +3606,7 @@ namespace ZhCommunityTrainer
             _cardGen.Size = new Size(434, 214);
             _cardGen.PaintOverlay = delegate(Graphics g, ThemePalette pal, Rectangle r)
             {
-                DrawModuleHeader(g, pal, r, pal.AccentAmber, "将军与资源", null, "进入局内后生效");
+                DrawModuleHeader(g, pal, r, pal.AccentAmber, UiText.CardGenTitle, null, UiText.CardGenRightHint);
             };
             Controls.Add(_cardGen);
 
@@ -3102,10 +3622,10 @@ namespace ZhCommunityTrainer
                 UiDraw.DrawKeyCap(g, pal, _fMono, "F5", 12, 7, 26, 20, out kw);
                 using (SolidBrush br = new SolidBrush(pal.Text))
                 {
-                    g.DrawString("将军一键强化", _fBtnBig, br, 12 + kw + 8, 7);
+                    g.DrawString(UiText.F5Title, _fBtnBig, br, 12 + kw + 8, 7);
                 }
 
-                string[] tags = new string[] { "+2亿金钱", "无限电力", "五星上将", "+25点数" };
+                string[] tags = UiText.GenComboTags;
                 int tx = 12;
                 for (int i = 0; i < tags.Length; i++)
                 {
@@ -3138,15 +3658,15 @@ namespace ZhCommunityTrainer
                 using (SolidBrush br = new SolidBrush(pal.Text))
                 using (SolidBrush brDim = new SolidBrush(pal.TextDim))
                 {
-                    g.DrawString("资源", _fBodyBold, br, 10, 6);
+                    g.DrawString(UiText.SubResTitle, _fBodyBold, br, 10, 6);
                     StringFormat sf = new StringFormat();
                     sf.Alignment = StringAlignment.Far;
-                    g.DrawString("金钱 / 电力", _fSub, brDim, r.Width - 10, 7, sf);
+                    g.DrawString(UiText.SubResRight, _fSub, brDim, r.Width - 10, 7, sf);
                 }
             };
             _cardGen.Controls.Add(subRes);
 
-            AddSplitSubButton(subRes, ";", "金钱 +2亿", "单次", 8, 27, 184, delegate
+            AddSplitSubButton(subRes, ";", UiText.BtnAddMoneyTitle, UiText.BtnAddMoneyTag, 8, 27, 184, delegate
             {
                 if (!EnsureSubHotkeyEnabledForClick()) return;
                 TriggerAddMoney();
@@ -3163,7 +3683,7 @@ namespace ZhCommunityTrainer
                 UiDraw.DrawKeyCap(g, pal, _fMono, "'", 7, 4, 22, 19, out kw);
                 using (SolidBrush br = new SolidBrush(pal.Text))
                 {
-                    g.DrawString("无限电力", _fBody, br, 7 + kw + 7, 5);
+                    g.DrawString(UiText.BtnInfPowerTitle, _fBody, br, 7 + kw + 7, 5);
                 }
                 UiDraw.DrawSwitch(g, pal, new Rectangle(r.Width - 42, 4, 34, 19), _backend.LockEnergy);
             };
@@ -3184,21 +3704,21 @@ namespace ZhCommunityTrainer
                 using (SolidBrush br = new SolidBrush(pal.Text))
                 using (SolidBrush brDim = new SolidBrush(pal.TextDim))
                 {
-                    g.DrawString("军衔", _fBodyBold, br, 10, 6);
+                    g.DrawString(UiText.SubRankTitle, _fBodyBold, br, 10, 6);
                     StringFormat sf = new StringFormat();
                     sf.Alignment = StringAlignment.Far;
-                    g.DrawString("上将 / 点数", _fSub, brDim, r.Width - 10, 7, sf);
+                    g.DrawString(UiText.SubRankRight, _fSub, brDim, r.Width - 10, 7, sf);
                 }
             };
             _cardGen.Controls.Add(subRank);
 
-            AddSplitSubButton(subRank, ",", "晋级五星上将", null, 8, 27, 184, delegate
+            AddSplitSubButton(subRank, ",", UiText.BtnFiveStarTitle, null, 8, 27, 184, delegate
             {
                 if (!EnsureSubHotkeyEnabledForClick()) return;
                 TriggerFiveStar();
             });
 
-            AddSplitSubButton(subRank, ".", "将军点数 +25", null, 8, 58, 184, delegate
+            AddSplitSubButton(subRank, ".", UiText.BtnGenPtsTitle, null, 8, 58, 184, delegate
             {
                 if (!EnsureSubHotkeyEnabledForClick()) return;
                 TriggerGeneralPoints();
@@ -3211,7 +3731,7 @@ namespace ZhCommunityTrainer
             _cardGlobal.Size = new Size(316, 286);
             _cardGlobal.PaintOverlay = delegate(Graphics g, ThemePalette pal, Rectangle r)
             {
-                DrawModuleHeader(g, pal, r, pal.AccentEmerald, "全局开关", null, "开启生效 · 关闭还原");
+                DrawModuleHeader(g, pal, r, pal.AccentEmerald, UiText.CardGlobalTitle, null, UiText.CardGlobalRightHint);
                 // Scope sub-bar background (y=41, h=34)
                 Rectangle scopeBox = new Rectangle(10, 41, r.Width - 20, 34);
                 UiDraw.FillRoundRect(g, pal.Surface2, scopeBox, 8);
@@ -3221,7 +3741,7 @@ namespace ZhCommunityTrainer
                 UiDraw.DrawKeyCap(g, pal, _fMono, "Shift+M", scopeBox.X + 8, scopeBox.Y + 7, 56, 20, out kw);
                 using (SolidBrush br = new SolidBrush(pal.TextMuted))
                 {
-                    g.DrawString("生效对象", _fBodyBold, br, scopeBox.X + 8 + kw + 8, scopeBox.Y + 9);
+                    g.DrawString(UiText.ScopeLabel, _fBodyBold, br, scopeBox.X + 8 + kw + 8, scopeBox.Y + 9);
                 }
 
                 // Divider below scope bar
@@ -3236,8 +3756,8 @@ namespace ZhCommunityTrainer
             Controls.Add(_cardGlobal);
 
             _segScope = new SegmentedControl();
-            _segScope.Items = new string[] { "仅自己", "全局" };
-            _segScope.SelectedIndex = 0; // 仅自己 default
+            _segScope.Items = UiText.ScopeItems;
+            _segScope.SelectedIndex = 0; // Self default
             _segScope.AccentActiveAmber = true;
             _segScope.Location = new Point(198, 45);
             _segScope.Size = new Size(100, 26);
@@ -3245,26 +3765,24 @@ namespace ZhCommunityTrainer
             {
                 bool selfOnly = (_segScope.SelectedIndex == 0);
                 _backend.SelfOnlyScope = selfOnly;
-                SetMessage(selfOnly
-                    ? "Shift+M 生效对象：仅自己（作用于 F3 / F4 / 快速建造）"
-                    : "Shift+M 生效对象：全局（含电脑玩家，F6 迷雾仅影响本机）", false);
+                SetMessage(selfOnly ? UiText.ScopeSelfMsg : UiText.ScopeAllMsg, false);
                 _sound.PlayEnable();
             };
             _cardGlobal.Controls.Add(_segScope);
 
-            _rowFastBuild = AddGlobalSwitchRow("F3", "快速建设", "建筑秒建且直接满血", 83,
+            _rowFastBuild = AddGlobalSwitchRow("F3", UiText.RowF3Title, UiText.RowF3Sub, 83,
                 delegate { return _backend.FastBuildEnabled; },
                 delegate { ToggleFastBuild(); });
 
-            _rowInfAmmo = AddGlobalSwitchRow("F4", "弹药不减", "武器弹药不消耗", 133,
+            _rowInfAmmo = AddGlobalSwitchRow("F4", UiText.RowF4Title, UiText.RowF4Sub, 133,
                 delegate { return _backend.AmmoPatchEnabled; },
                 delegate { ToggleAmmoPatch(); });
 
-            _rowRevealMap = AddGlobalSwitchRow("F6", "去战争迷雾", "全图视野随时开关", 183,
+            _rowRevealMap = AddGlobalSwitchRow("F6", UiText.RowF6Title, UiText.RowF6Sub, 183,
                 delegate { return _backend.RevealMapEnabled; },
                 delegate { ToggleRevealMap(); });
 
-            _rowFastProd = AddGlobalSwitchRow("Shift+F/S", "快速建造", "出兵与科技升级秒完成", 233,
+            _rowFastProd = AddGlobalSwitchRow("Shift+F/S", UiText.RowProdTitle, UiText.RowProdSub, 233,
                 delegate { return _backend.ProductionPatchEnabled; },
                 delegate { ToggleProductionPatch(); });
 
@@ -3275,26 +3793,26 @@ namespace ZhCommunityTrainer
             Controls.Add(_cardBottomRight);
 
             _chkSubHotkeys = new CustomCheck();
-            _chkSubHotkeys.Text = "单键热键 [\\P;',.]";
+            _chkSubHotkeys.Text = UiText.ChkSubHotkeys;
             _chkSubHotkeys.Checked = true;
             _chkSubHotkeys.Location = new Point(12, 10);
             _chkSubHotkeys.Size = new Size(168, 22);
             _chkSubHotkeys.CheckedChanged += delegate
             {
-                SetMessage(_chkSubHotkeys.Checked ? "已启用单键子热键" : "已关闭单键子热键（防止聊天打字误触）", false);
+                SetMessage(_chkSubHotkeys.Checked ? UiText.ChkSubHotkeysOn : UiText.ChkSubHotkeysOff, false);
                 if (_chkSubHotkeys.Checked) _sound.PlayEnable(); else _sound.PlayDisable();
             };
             _cardBottomRight.Controls.Add(_chkSubHotkeys);
 
             _chkSoundFeedback = new CustomCheck();
-            _chkSoundFeedback.Text = "操作提示音";
+            _chkSoundFeedback.Text = UiText.ChkSound;
             _chkSoundFeedback.Checked = true;
             _chkSoundFeedback.Location = new Point(188, 10);
             _chkSoundFeedback.Size = new Size(116, 22);
             _chkSoundFeedback.CheckedChanged += delegate
             {
                 _sound.Enabled = _chkSoundFeedback.Checked;
-                SetMessage(_sound.Enabled ? "已启用操作提示音" : "已关闭操作提示音", false);
+                SetMessage(_sound.Enabled ? UiText.ChkSoundOn : UiText.ChkSoundOff, false);
                 if (_sound.Enabled) _sound.PlayEnable();
             };
             _cardBottomRight.Controls.Add(_chkSoundFeedback);
@@ -3311,25 +3829,25 @@ namespace ZhCommunityTrainer
                     StringFormat sf = new StringFormat();
                     sf.Alignment = StringAlignment.Center;
                     sf.LineAlignment = StringAlignment.Center;
-                    g.DrawString("一键还原全部", _fBodyBold, br, r, sf);
+                    g.DrawString(UiText.BtnRestoreAll, _fBodyBold, br, r, sf);
                 }
             };
             _btnRestoreAll.Click += delegate
             {
                 if (!_backend.IsAttached)
                 {
-                    SetMessage("尚未附加 generalszh.exe，无需还原。", true);
+                    SetMessage(UiText.MsgRestoreNeedAttach, true);
                     _sound.PlayWarn();
                     return;
                 }
                 _backend.RestoreAll(false);
                 RefreshSwitches();
-                SetMessage("已还原全部代码补丁与锁定状态。", false);
+                SetMessage(UiText.MsgRestoredAll, false);
                 _sound.PlayDisable();
             };
             _cardBottomRight.Controls.Add(_btnRestoreAll);
 
-            // Slim Bottom Status Bar (y=490, h=28) - NO floating toast, NO 'diang' cue
+            // Slim Bottom Status Bar (y=490, h=28)
             _bottomBar = new Panel();
             _bottomBar.Location = new Point(1, 490);
             _bottomBar.Size = new Size(ClientSize.Width - 2, 27);
@@ -3347,7 +3865,7 @@ namespace ZhCommunityTrainer
                     g.DrawString(_footerMsg, _fSub, br, 14, 6);
                 }
                 int sigCount = (_attached && _backend.Signatures != null) ? _backend.Signatures.ResolvedCount : 13;
-                string rightText = _attached ? string.Format("AOB {0}/13 就绪", sigCount) : "AOB 等待附加";
+                string rightText = _attached ? string.Format(UiText.BottomRightReadyFmt, sigCount) : UiText.BottomRightWaiting;
                 using (SolidBrush brR = new SolidBrush(_attached ? _pal.GreenText : _pal.TextDim))
                 {
                     StringFormat sf = new StringFormat();
@@ -3479,17 +3997,34 @@ namespace ZhCommunityTrainer
 
         private void PaintStatusCard(Graphics g, ThemePalette pal, Rectangle r)
         {
-            Color dotColor = _attached ? pal.AccentEmerald : pal.AccentAmber;
-            Color textColor = _attached ? pal.GreenText : pal.AmberText;
+            Color redAccent = pal.IsDark ? Color.FromArgb(248, 113, 113) : pal.RedText;
+            bool isBadExe = !_attached && (_attachFail == GameTrainerBackend.AttachFailureReason.OriginalExeDetected || _attachFail == GameTrainerBackend.AttachFailureReason.IncompatibleZhExe);
+
+            Color dotColor = _attached ? pal.AccentEmerald : (isBadExe ? redAccent : pal.AccentAmber);
+            Color textColor = _attached ? pal.GreenText : (isBadExe ? redAccent : pal.AmberText);
             using (SolidBrush dotBr = new SolidBrush(dotColor))
             {
                 g.FillEllipse(dotBr, 14, 15, 10, 10);
             }
 
             string statusText;
-            if (!_attached) statusText = "等待 generalszh.exe 启动...";
-            else if (_inMatch) statusText = "已附加 generalszh.exe · 局内就绪";
-            else statusText = "已附加 generalszh.exe · 主菜单中";
+            if (_attached)
+            {
+                statusText = _inMatch ? UiText.StatusAttachedMatch : UiText.StatusAttachedMenu;
+            }
+            else if (_attachFail == GameTrainerBackend.AttachFailureReason.OriginalExeDetected)
+            {
+                string exeName = string.IsNullOrEmpty(_detectedExeName) ? "Generals.exe" : _detectedExeName;
+                statusText = string.Format(UiText.StatusOrigExeFmt, exeName);
+            }
+            else if (_attachFail == GameTrainerBackend.AttachFailureReason.IncompatibleZhExe)
+            {
+                statusText = UiText.StatusIncompatZh;
+            }
+            else
+            {
+                statusText = UiText.StatusWaiting;
+            }
 
             using (SolidBrush brTxt = new SolidBrush(textColor))
             {
@@ -3500,25 +4035,55 @@ namespace ZhCommunityTrainer
             {
                 int rx = r.Width - 12;
                 string rankStars = new string('★', Math.Max(0, Math.Min(5, _liveRank))) + new string('☆', Math.Max(0, 5 - Math.Max(0, Math.Min(5, _liveRank))));
-                string rankText = string.Format("{0} · {1} 点", rankStars, _livePts);
-                string powerText = _backend.LockEnergy ? "+9999 (锁定)" : string.Format("{0:+0;-0;0}", _liveProd - _liveCons);
+                string rankText = string.Format(UiText.PillRankValFmt, rankStars, _livePts);
+                string powerText = _backend.LockEnergy ? UiText.PillPowerLocked : string.Format("{0:+0;-0;0}", _liveProd - _liveCons);
                 string moneyText = string.Format("${0:N0}", _liveMoney);
 
-                rx -= DrawTelemetryPill(g, pal, rx, "军衔", rankText, pal.GoldText, _fBodyBold) + 8;
-                rx -= DrawTelemetryPill(g, pal, rx, "电力", powerText, pal.Text, _fMono) + 8;
-                DrawTelemetryPill(g, pal, rx, "金钱", moneyText, pal.Text, _fMono);
+                rx -= DrawTelemetryPill(g, pal, rx, UiText.PillRankLabel, rankText, pal.GoldText, _fBodyBold) + 8;
+                rx -= DrawTelemetryPill(g, pal, rx, UiText.PillPowerLabel, powerText, pal.Text, _fMono) + 8;
+                DrawTelemetryPill(g, pal, rx, UiText.PillMoneyLabel, moneyText, pal.Text, _fMono);
             }
             else
             {
-                string hint = _attached
-                    ? "进入单人战役 / 遭遇战后自动显示金钱、电力与军衔数据"
-                    : "需开源社区版 generalszh.exe，附加后自动解锁热键";
+                string hint;
+                Color pillBg;
+                Color pillBorder;
+                Color pillText;
+                if (_attached)
+                {
+                    hint = UiText.HintAttachedMenu;
+                    pillBg = pal.AmberBg;
+                    pillBorder = pal.AmberBorder;
+                    pillText = pal.AmberText;
+                }
+                else if (_attachFail == GameTrainerBackend.AttachFailureReason.OriginalExeDetected)
+                {
+                    hint = UiText.HintOrigExe;
+                    pillBg = pal.RedBg;
+                    pillBorder = pal.RedBorder;
+                    pillText = redAccent;
+                }
+                else if (_attachFail == GameTrainerBackend.AttachFailureReason.IncompatibleZhExe)
+                {
+                    hint = UiText.HintIncompatZh;
+                    pillBg = pal.RedBg;
+                    pillBorder = pal.RedBorder;
+                    pillText = redAccent;
+                }
+                else
+                {
+                    hint = UiText.HintWaiting;
+                    pillBg = pal.AmberBg;
+                    pillBorder = pal.AmberBorder;
+                    pillText = pal.AmberText;
+                }
+
                 SizeF sz = g.MeasureString(hint, _fSub);
                 int pw = (int)Math.Ceiling(sz.Width) + 20;
                 Rectangle pill = new Rectangle(r.Width - 12 - pw, 8, pw, 24);
-                UiDraw.FillRoundRect(g, pal.AmberBg, pill, 7);
-                UiDraw.DrawRoundRect(g, pal.AmberBorder, pill, 7, 1.0f);
-                using (SolidBrush brH = new SolidBrush(pal.AmberText))
+                UiDraw.FillRoundRect(g, pillBg, pill, 7);
+                UiDraw.DrawRoundRect(g, pillBorder, pill, 7, 1.0f);
+                using (SolidBrush brH = new SolidBrush(pillText))
                 {
                     StringFormat sf = new StringFormat();
                     sf.Alignment = StringAlignment.Center;
@@ -3604,9 +4169,13 @@ namespace ZhCommunityTrainer
             bool attached = _backend.EnsureAttached();
             if (!attached)
             {
-                bool changed = _attached || _inMatch;
+                GameTrainerBackend.AttachFailureReason fail = _backend.AttachFailure;
+                string detectedExe = _backend.DetectedUnsupportedExe ?? "";
+                bool changed = _attached || _inMatch || (_attachFail != fail) || (_detectedExeName != detectedExe);
                 _attached = false;
                 _inMatch = false;
+                _attachFail = fail;
+                _detectedExeName = detectedExe;
                 if (changed)
                 {
                     RefreshSwitches();
@@ -3616,13 +4185,16 @@ namespace ZhCommunityTrainer
                 return;
             }
 
+            bool attachChanged = !_attached || (_attachFail != GameTrainerBackend.AttachFailureReason.None);
             _attached = true;
+            _attachFail = GameTrainerBackend.AttachFailureReason.None;
+            _detectedExeName = "";
             _backend.TickMaintenance();
 
             uint money;
             int prod, cons, rankLevel, sciencePts, selCount;
             bool inMatch = _backend.TryReadPlayerStats(out money, out prod, out cons, out rankLevel, out sciencePts, out selCount);
-            bool statsChanged = (_inMatch != inMatch) || (_liveMoney != money) || (_liveProd != prod) || (_liveCons != cons) || (_liveRank != rankLevel) || (_livePts != sciencePts) || (_liveSel != selCount);
+            bool statsChanged = attachChanged || (_inMatch != inMatch) || (_liveMoney != money) || (_liveProd != prod) || (_liveCons != cons) || (_liveRank != rankLevel) || (_livePts != sciencePts) || (_liveSel != selCount);
             _inMatch = inMatch;
             _liveMoney = money;
             _liveProd = prod;
@@ -3690,9 +4262,7 @@ namespace ZhCommunityTrainer
                 bool selfOnly = (_segScope.SelectedIndex == 0);
                 _backend.SelfOnlyScope = selfOnly;
                 _segScope.Invalidate();
-                SetMessage(selfOnly
-                    ? "Shift+M 生效对象：仅自己（作用于 F3 / F4 / 快速建造）"
-                    : "Shift+M 生效对象：全局（含电脑玩家，F6 迷雾仅影响本机）", false);
+                SetMessage(selfOnly ? UiText.ScopeSelfMsg : UiText.ScopeAllMsg, false);
                 _sound.PlayEnable();
             }
 
@@ -3700,15 +4270,15 @@ namespace ZhCommunityTrainer
 
             if (IsKeyRising(VK_OEM_4))
             {
-                TriggerSingleUnit(true, false, false, "[", "无敌满血");
+                TriggerSingleUnit(true, false, false, "[", UiText.ChipGodMode);
             }
             if (IsKeyRising(VK_OEM_5))
             {
-                TriggerSingleUnit(false, true, false, "\\", "无限弹药");
+                TriggerSingleUnit(false, true, false, "\\", UiText.ChipInfAmmo);
             }
             if (IsKeyRising(VK_P))
             {
-                TriggerSingleUnit(false, false, true, "P", "快速三星");
+                TriggerSingleUnit(false, false, true, "P", UiText.ChipFastRankDesc);
             }
             if (IsKeyRising(VK_OEM_1))
             {
@@ -3732,7 +4302,7 @@ namespace ZhCommunityTrainer
         {
             if (!_chkSubHotkeys.Checked)
             {
-                SetMessage("已关闭单键子热键（可在右下角重新勾选启用）。", true);
+                SetMessage(UiText.MsgSubDisabledClick, true);
                 _sound.PlayWarn();
                 return false;
             }
@@ -3745,13 +4315,13 @@ namespace ZhCommunityTrainer
             if (_backend.SetFastBuild(target))
             {
                 _rowFastBuild.Invalidate();
-                SetMessage(target ? "F3 快速建设：已开启" : "F3 快速建设：已关闭并还原", false);
+                SetMessage(target ? UiText.MsgF3On : UiText.MsgF3Off, false);
                 if (target) _sound.PlayEnable(); else _sound.PlayDisable();
             }
             else
             {
                 _rowFastBuild.Invalidate();
-                SetMessage("F3 快速建设操作失败：尚未附加游戏。", true);
+                SetMessage(UiText.MsgF3Fail, true);
                 _sound.PlayWarn();
             }
         }
@@ -3762,13 +4332,13 @@ namespace ZhCommunityTrainer
             if (_backend.SetAmmoPatch(target))
             {
                 _rowInfAmmo.Invalidate();
-                SetMessage(target ? "F4 弹药不减：已开启" : "F4 弹药不减：已关闭并还原", false);
+                SetMessage(target ? UiText.MsgF4On : UiText.MsgF4Off, false);
                 if (target) _sound.PlayEnable(); else _sound.PlayDisable();
             }
             else
             {
                 _rowInfAmmo.Invalidate();
-                SetMessage("F4 弹药不减操作失败：尚未附加游戏。", true);
+                SetMessage(UiText.MsgF4Fail, true);
                 _sound.PlayWarn();
             }
         }
@@ -3779,13 +4349,13 @@ namespace ZhCommunityTrainer
             if (_backend.SetRevealMap(target))
             {
                 _rowRevealMap.Invalidate();
-                SetMessage(target ? "F6 去战争迷雾：已开启" : "F6 去战争迷雾：已关闭并还原", false);
+                SetMessage(target ? UiText.MsgF6On : UiText.MsgF6Off, false);
                 if (target) _sound.PlayEnable(); else _sound.PlayDisable();
             }
             else
             {
                 _rowRevealMap.Invalidate();
-                SetMessage("F6 去战争迷雾操作失败：尚未附加游戏。", true);
+                SetMessage(UiText.MsgF6Fail, true);
                 _sound.PlayWarn();
             }
         }
@@ -3800,13 +4370,13 @@ namespace ZhCommunityTrainer
             if (_backend.SetProductionPatch(enable))
             {
                 _rowFastProd.Invalidate();
-                SetMessage(enable ? "Shift+F 快速建造：已开启" : "Shift+S 正常建造：已恢复", false);
+                SetMessage(enable ? UiText.MsgProdOn : UiText.MsgProdOff, false);
                 if (enable) _sound.PlayEnable(); else _sound.PlayDisable();
             }
             else
             {
                 _rowFastProd.Invalidate();
-                SetMessage("快速建造操作失败：尚未附加游戏。", true);
+                SetMessage(UiText.MsgProdFail, true);
                 _sound.PlayWarn();
             }
         }
@@ -3815,12 +4385,12 @@ namespace ZhCommunityTrainer
         {
             if (!_backend.IsAttached)
             {
-                SetMessage(string.Format("{0} 操作失败：尚未附加 generalszh.exe。", keyLabel), true);
+                SetMessage(string.Format(UiText.MsgSingleFailFmt, keyLabel), true);
                 _sound.PlayWarn();
                 return;
             }
             int cnt = _backend.StrengthenSelected(invincible, ammo, fastRank);
-            SetMessage(cnt > 0 ? string.Format("{0} 选中 {1} 个单位已开启{2}", keyLabel, cnt, actionDesc) : string.Format("{0} 当前未选中单位", keyLabel), cnt == 0);
+            SetMessage(cnt > 0 ? string.Format(UiText.MsgSingleOkFmt, keyLabel, cnt, actionDesc) : string.Format(UiText.MsgSingleNoneFmt, keyLabel), cnt == 0);
             if (cnt > 0) _sound.PlayEnable(); else _sound.PlayWarn();
             _btnClearTracked.Invalidate();
         }
@@ -3831,7 +4401,7 @@ namespace ZhCommunityTrainer
             {
                 _backend.LockEnergy = false;
                 _btnInfPowerRow.Invalidate();
-                SetMessage("' 无限电力操作失败：尚未附加 generalszh.exe。", true);
+                SetMessage(UiText.MsgPowerFailAttach, true);
                 _sound.PlayWarn();
                 return;
             }
@@ -3839,13 +4409,13 @@ namespace ZhCommunityTrainer
             if (!_backend.LockEnergy && !_backend.TryGetLocalPlayer(out dummyPlayer))
             {
                 _btnInfPowerRow.Invalidate();
-                SetMessage("' 无限电力操作失败：请先进入一局游戏。", true);
+                SetMessage(UiText.MsgPowerFailMatch, true);
                 _sound.PlayWarn();
                 return;
             }
             _backend.LockEnergy = !_backend.LockEnergy;
             _btnInfPowerRow.Invalidate();
-            SetMessage(_backend.LockEnergy ? "' 已开启锁定无限电力（+9999）" : "' 已取消锁定电力", false);
+            SetMessage(_backend.LockEnergy ? UiText.MsgPowerOn : UiText.MsgPowerOff, false);
             if (_backend.LockEnergy) _sound.PlayEnable(); else _sound.PlayDisable();
         }
 
@@ -3853,12 +4423,12 @@ namespace ZhCommunityTrainer
         {
             if (!_backend.IsAttached)
             {
-                SetMessage("F1 单位强化操作失败：尚未附加 generalszh.exe。", true);
+                SetMessage(UiText.MsgF1FailAttach, true);
                 _sound.PlayWarn();
                 return;
             }
             int cnt = _backend.StrengthenSelected(true, true, true);
-            SetMessage(cnt > 0 ? string.Format("F1 单位强化成功：已强化选中的 {0} 个目标", cnt) : "F1 单位强化：请先选中单位或建筑", cnt == 0);
+            SetMessage(cnt > 0 ? string.Format(UiText.MsgF1OkFmt, cnt) : UiText.MsgF1None, cnt == 0);
             if (cnt > 0) _sound.PlayEnable(); else _sound.PlayWarn();
             _btnClearTracked.Invalidate();
         }
@@ -3867,12 +4437,12 @@ namespace ZhCommunityTrainer
         {
             if (!_backend.IsAttached)
             {
-                SetMessage("F2 单位弱化操作失败：尚未附加 generalszh.exe。", true);
+                SetMessage(UiText.MsgF2FailAttach, true);
                 _sound.PlayWarn();
                 return;
             }
             int cnt = _backend.WeakenSelected();
-            SetMessage(cnt > 0 ? string.Format("F2 单位弱化成功：已将 {0} 个目标降至 1 血", cnt) : "F2 单位弱化：请先选中目标单位或建筑", cnt == 0);
+            SetMessage(cnt > 0 ? string.Format(UiText.MsgF2OkFmt, cnt) : UiText.MsgF2None, cnt == 0);
             if (cnt > 0) _sound.PlayWeaken(); else _sound.PlayWarn();
             _btnClearTracked.Invalidate();
         }
@@ -3881,13 +4451,13 @@ namespace ZhCommunityTrainer
         {
             if (!_backend.IsAttached)
             {
-                SetMessage("F5 将军强化操作失败：尚未附加 generalszh.exe。", true);
+                SetMessage(UiText.MsgF5FailAttach, true);
                 _sound.PlayWarn();
                 return;
             }
             bool ok = _backend.ApplyGeneralCombo();
             _btnInfPowerRow.Invalidate();
-            SetMessage(ok ? "F5 将军强化：+2亿金钱 + 无限电力 + 五星上将 + 25点数" : "F5 将军强化操作失败：请先进入一局游戏。", !ok);
+            SetMessage(ok ? UiText.MsgF5Ok : UiText.MsgF5FailMatch, !ok);
             if (ok) _sound.PlayEnable(); else _sound.PlayWarn();
         }
 
@@ -3895,12 +4465,12 @@ namespace ZhCommunityTrainer
         {
             if (!_backend.IsAttached)
             {
-                SetMessage("; 金钱 +2亿操作失败：尚未附加 generalszh.exe。", true);
+                SetMessage(UiText.MsgMoneyFailAttach, true);
                 _sound.PlayWarn();
                 return;
             }
             bool ok = _backend.AddMoney(GameTrainerBackend.DefaultGrantMoney);
-            SetMessage(ok ? "; 已增加 200,000,000 金钱（不锁定，可自然消耗）" : "; 操作失败：请先进入一局游戏。", !ok);
+            SetMessage(ok ? UiText.MsgMoneyOk : ("; " + UiText.MsgNeedMatch), !ok);
             if (ok) _sound.PlayEnable(); else _sound.PlayWarn();
         }
 
@@ -3908,12 +4478,12 @@ namespace ZhCommunityTrainer
         {
             if (!_backend.IsAttached)
             {
-                SetMessage(", 晋级五星上将操作失败：尚未附加 generalszh.exe。", true);
+                SetMessage(UiText.MsgFiveStarFailAttach, true);
                 _sound.PlayWarn();
                 return;
             }
             bool ok = _backend.SetMaxGeneralSkillPoints();
-            SetMessage(ok ? ", 已填满将军经验，下一次建兵或击杀即升五星" : ", 操作失败：请先进入一局游戏。", !ok);
+            SetMessage(ok ? UiText.MsgFiveStarOk : (", " + UiText.MsgNeedMatch), !ok);
             if (ok) _sound.PlayEnable(); else _sound.PlayWarn();
         }
 
@@ -3921,12 +4491,12 @@ namespace ZhCommunityTrainer
         {
             if (!_backend.IsAttached)
             {
-                SetMessage(". 将军点数 +25 操作失败：尚未附加 generalszh.exe。", true);
+                SetMessage(UiText.MsgGenPtsFailAttach, true);
                 _sound.PlayWarn();
                 return;
             }
             bool ok = _backend.AddGeneralPurchasePoints(25);
-            SetMessage(ok ? ". 已增加 25 将军升级点数" : ". 操作失败：请先进入一局游戏。", !ok);
+            SetMessage(ok ? UiText.MsgGenPtsOk : (". " + UiText.MsgNeedMatch), !ok);
             if (ok) _sound.PlayEnable(); else _sound.PlayWarn();
         }
 
