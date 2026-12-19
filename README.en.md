@@ -5,7 +5,7 @@
 A lightweight, standalone green memory trainer tailored for **TheSuperHackers Open-Source Community Edition** `generalszh.exe` ([GeneralsGameCode](https://github.com/TheSuperHackers/GeneralsGameCode)), compatible with Zero Hour and community-edition-powered mods.
 
 > [!IMPORTANT]
-> - **Target Binary**: Supports **TheSuperHackers `generalszh.exe` only**. Tested and verified (13/13 AOB signatures matched) on [`weekly-2026-12-11`](https://github.com/TheSuperHackers/GeneralsGameCode/releases/tag/weekly-2026-12-11) (as well as `weekly-2026-12-04`); **other weekly, older, or future builds may not be compatible** due to code or compiler changes (you can verify beforehand with `--self-test`). Original `Generals.exe` / `game.dat` is **not supported** (the status bar turns red with a warning banner if an original binary is detected).
+> - **Target Binary**: Supports **TheSuperHackers `generalszh.exe` only**. Tested and verified (15/15 AOB signatures matched) on [`weekly-2026-12-11`](https://github.com/TheSuperHackers/GeneralsGameCode/releases/tag/weekly-2026-12-11) (as well as `weekly-2026-12-04`); **other weekly, older, or future builds may not be compatible** due to code or compiler changes (you can verify beforehand with `--self-test`). Original `Generals.exe` / `game.dat` is **not supported** (the status bar turns red with a warning banner if an original binary is detected).
 > - **Scope**: **Single-player Campaign / Skirmish only**. Modifying memory in multiplayer will cause CRC desync.
 
 ---
@@ -13,7 +13,7 @@ A lightweight, standalone green memory trainer tailored for **TheSuperHackers Op
 ## Features
 
 - **Portable Single-File Green Executable**: Built with WinForms (.NET Framework 4.x x86) with zero external runtime dependencies, and **never writes config files or registry keys**.
-- **AOB Auto-Scanning**: Resolves 13 signature patterns dynamically at attach time instead of relying on hardcoded offsets.
+- **AOB Auto-Scanning**: Resolves 15 signature patterns dynamically at attach time instead of relying on hardcoded offsets.
 - **Clean Auto-Restore**: Automatically restores patched instructions and fog-of-war shroud (including opaque campaign shroud and 3D/minimap visibility) when toggled off or exiting.
 - **Themes & Audio Cues**: Supports **Dark / Light / System** themes, toggleable sound cues, and an anti-typing lock for single-key shortcuts.
 - **Live Match Telemetry**: Displays live cash, net power, general rank stars, and upgrade points while in a match.
@@ -45,6 +45,7 @@ Pre-built release executables are generated in `release/` (published under GitHu
 | `F4` | Infinite Ammo (Toggle) | Weapons consume no ammo (respects `Shift+M` scope) |
 | `F5` | General All-in-One | Grants `+200M Cash` + Locks Infinite Power (`+9999`) + Max General XP + `+25` Upgrade Points |
 | `F6` | Reveal Map (Toggle) | Clears shroud anytime in/before match (local view only; restores on disable/exit) |
+| `F7` | Reveal Stealth (Toggle) | Shows enemy stealthed units on both 3D map and minimap (local view only; restores on disable/exit) |
 | `Shift+F` / `Shift+S` | Fast Produce / Normal | Instant unit production & tech upgrades / Restore normal speed (respects `Shift+M` scope) |
 | `Shift+M` | Switch Target Scope | Toggles between **Self** and **All** (incl. AI) for `F3`, `F4`, and Fast Produce |
 
@@ -79,13 +80,13 @@ build.bat en
 
 ### Offline AOB Self-Test
 
-Verify all 13 AOB signatures against a `generalszh.exe` binary without launching the game:
+Verify all 15 AOB signatures against a `generalszh.exe` binary without launching the game:
 
 ```bat
 release\GeneralsZH-Community-Trainer.exe --self-test "C:\path\to\generalszh.exe"
 ```
 
-Outputs `self_test_result.txt` in the executable directory (`Resolved: 13/13 (IsReady=True)` indicates full compatibility).
+Outputs `self_test_result.txt` in the executable directory (`Resolved: 15/15 (IsReady=True)` indicates full compatibility).
 
 ---
 

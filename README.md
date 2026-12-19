@@ -5,7 +5,7 @@
 面向 **TheSuperHackers 开源社区版** `generalszh.exe`（[GeneralsGameCode](https://github.com/TheSuperHackers/GeneralsGameCode)）的轻量级单文件绿色内存修改器，适用于基于社区版运行的《命令与征服：将军 - 绝命时刻》及各类 Mod（如五星之光等）。
 
 > [!IMPORTANT]
-> - **适配对象**：仅适配 **TheSuperHackers 开源社区版 `generalszh.exe`**。已实测适配 [`weekly-2026-12-11`](https://github.com/TheSuperHackers/GeneralsGameCode/releases/tag/weekly-2026-12-11)（及 `weekly-2026-12-04`）版本（13/13 组 AOB 特征码全部通过）；**其他周构建或历史/后续版本由于代码或编译改动，可能会出现不适配的情况**（建议先用 `--self-test` 自检验证）。**不支持**原版 `Generals.exe` / `game.dat`（若检测到原版进程启动，主界面顶部状态栏会自动变红提示）。
+> - **适配对象**：仅适配 **TheSuperHackers 开源社区版 `generalszh.exe`**。已实测适配 [`weekly-2026-12-11`](https://github.com/TheSuperHackers/GeneralsGameCode/releases/tag/weekly-2026-12-11)（及 `weekly-2026-12-04`）版本（15/15 组 AOB 特征码全部通过）；**其他周构建或历史/后续版本由于代码或编译改动，可能会出现不适配的情况**（建议先用 `--self-test` 自检验证）。**不支持**原版 `Generals.exe` / `game.dat`（若检测到原版进程启动，主界面顶部状态栏会自动变红提示）。
 > - **使用范围**：**仅限单人战役 / 遭遇战**，联机对战修改内存会触发 CRC 不同步。
 
 ---
@@ -13,7 +13,7 @@
 ## 核心特性
 
 - **单文件绿色运行**：原生 WinForms（.NET Framework 4.x x86）单可执行文件，无需额外运行库，**不写入任何配置文件或注册表**。
-- **AOB 特征码自动定位**：自动扫描定位 13 组内存特征码，不依赖固定偏移地址。
+- **AOB 特征码自动定位**：自动扫描定位 15 组内存特征码，不依赖固定偏移地址。
 - **安全清理还原**：关闭全局开关或退出修改器时，自动还原全部代码补丁与战争迷雾状态（兼容战役黑色遮罩及局内 3D/小地图视野恢复）。
 - **主题与声音反馈**：支持 **暗色 / 亮色 / 跟随系统** 三种主题切换，以及可开关的操作提示音与单键防误触开关。
 - **实时局内数据**：进入战局后顶部状态栏实时展示当前金钱、电力净值、军衔星级与将军点数。
@@ -45,6 +45,7 @@
 | `F4` | 弹药不减（开关） | 武器弹药不消耗（受 `Shift+M` 生效对象控制） |
 | `F5` | 将军一键强化 | 一次性 `+2 亿金钱` + 锁定无限电力（`+9999`）+ 满经验升五星 + `+25` 将军点数 |
 | `F6` | 去战争迷雾（开关） | 开局前后均可随时开关，仅影响本机视野，关闭后自动还原 |
+| `F7` | 显示隐形（开关） | 敌方隐形单位在 3D 地图与小地图显示（仅本机视野），关闭后自动还原 |
 | `Shift+F` / `Shift+S` | 快速建造 / 恢复正常 | 兵营/工厂出兵与科技升级秒完成 / 恢复正常建造速度（受 `Shift+M` 控制） |
 | `Shift+M` | 切换生效对象 | 在 **仅自己** 与 **全局（含电脑玩家）** 之间切换，作用于 `F3`、`F4` 与快速建造 |
 
@@ -79,13 +80,13 @@ build.bat en
 
 ### 离线特征码自检
 
-不启动游戏也可验证目标 `generalszh.exe` 是否匹配全部 13 组 AOB 特征码：
+不启动游戏也可验证目标 `generalszh.exe` 是否匹配全部 15 组 AOB 特征码：
 
 ```bat
 release\绝命时刻社区版修改器.exe --self-test "E:\path\to\generalszh.exe"
 ```
 
-运行后会在同目录生成 `self_test_result.txt`，输出 `Resolved: 13/13 (IsReady=True)` 即表示完全适配。
+运行后会在同目录生成 `self_test_result.txt`，输出 `Resolved: 15/15 (IsReady=True)` 即表示完全适配。
 
 ---
 

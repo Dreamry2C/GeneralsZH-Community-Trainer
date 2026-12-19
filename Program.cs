@@ -291,6 +291,8 @@ namespace ZhCommunityTrainer
         public uint MatchShroudW3DRelease;
         public uint MatchShroudPartStatus;
         public uint MatchShroudRadarDraw;
+        public uint MatchStealthCalcLook;
+        public uint MatchStealthRadarRender;
         public uint MatchObjGetControllingPlayer;
 
         public uint ObjTeamOffset;
@@ -302,7 +304,7 @@ namespace ZhCommunityTrainer
 
         public bool IsReady
         {
-            get { return ResolvedCount == 13; }
+            get { return ResolvedCount == 15; }
         }
     }
 
@@ -458,6 +460,8 @@ namespace ZhCommunityTrainer
         public const string PatShroudW3DRenderCopy = "8B D8 8A 46 35 84 C0 89 5D EC 74 10 8A 56 36 53 52 8B CE C6 46 35 00 E8 ?? ?? ?? ?? 8B 46 20";
         public const string PatShroudPartStatus = "8A 48 44 84 C9 75 13 8B 4C 24 0C 33 C0 C7 44 8E 30 00 00 00 00 5E 59 C2 04 00 57 8B 7C 24 10 8B 44 BE 30";
         public const string PatShroudRadarDraw = "8B 0D ?? ?? ?? ?? 8A 81 71 0A 00 00 84 C0 74 2D 8B 44 24 1C 6A 02 6A FF";
+        public const string PatStealthCalcLook = "A9 00 00 02 00 89 4C 24 10 74 14 33 C0 83 FE 02 0F 94 C0 5F 5E 83 C0 03 5D 83 C4 08 C2 08 00 8B C6 5F 83 E8 02 5E F7 D8 1B C0 5D 83 E0 04 40";
+        public const string PatStealthRadarRender = "8B 86 E0 01 00 00 8B 0D ?? ?? ?? ?? 50 E8 ?? ?? ?? ?? 85 C0 75 24 8B 86 ?? 00 00 00 A9 00 00 01 00 74 17 A9 00 00 02 00 75 10";
         public const string PatObjGetControllingPlayer = "8B 89 ?? ?? 00 00 85 C9 74 05 E9 ?? ?? ?? ?? 33 C0 C3";
 
         public static SignatureSet ResolveFromBuffer(byte[] codeBuf, uint codeBaseVa)
@@ -542,6 +546,12 @@ namespace ZhCommunityTrainer
             set.MatchShroudRadarDraw = FindUnique(codeBuf, codeBaseVa, "Shroud_RadarDraw", PatShroudRadarDraw, set.DiagnosticLines);
             if (set.MatchShroudRadarDraw != 0) set.ResolvedCount++;
 
+            set.MatchStealthCalcLook = FindUnique(codeBuf, codeBaseVa, "Stealth_CalcLook", PatStealthCalcLook, set.DiagnosticLines);
+            if (set.MatchStealthCalcLook != 0) set.ResolvedCount++;
+
+            set.MatchStealthRadarRender = FindUnique(codeBuf, codeBaseVa, "Stealth_RadarRender", PatStealthRadarRender, set.DiagnosticLines);
+            if (set.MatchStealthRadarRender != 0) set.ResolvedCount++;
+
             uint hitCtrl = FindUnique(codeBuf, codeBaseVa, "Obj_GetControllingPlayer", PatObjGetControllingPlayer, set.DiagnosticLines);
             if (hitCtrl != 0)
             {
@@ -624,6 +634,7 @@ namespace ZhCommunityTrainer
         public bool AmmoPatchEnabled { get; private set; }
         public bool ProductionPatchEnabled { get; private set; }
         public bool RevealMapEnabled { get; private set; }
+        public bool RevealStealthEnabled { get; private set; }
         public AttachFailureReason AttachFailure { get; private set; }
         public string DetectedUnsupportedExe { get; private set; }
 
@@ -638,6 +649,7 @@ namespace ZhCommunityTrainer
         private readonly List<CodePatch> _ammoPatches = new List<CodePatch>();
         private readonly List<CodePatch> _productionPatches = new List<CodePatch>();
         private readonly List<CodePatch> _revealPatches = new List<CodePatch>();
+        private readonly List<CodePatch> _revealStealthPatches = new List<CodePatch>();
 
         public int InvincibleCount { get { return _invincibleObjects.Count; } }
         public int AmmoTrackedCount { get { return _ammoObjects.Count; } }
@@ -843,6 +855,7 @@ namespace ZhCommunityTrainer
             _ammoPatches.Clear();
             _productionPatches.Clear();
             _revealPatches.Clear();
+            _revealStealthPatches.Clear();
 
             // Read original instruction bytes for scoped code-cave & shroud trampolines
             uint dozer1Addr = Signatures.MatchDozerBuild;
@@ -858,6 +871,8 @@ namespace ZhCommunityTrainer
             uint statusWorldAddr = Signatures.MatchShroudGetStatusWorld;
             uint partStatusAddr = Signatures.MatchShroudPartStatus + 26;
             uint radarDrawAddr = Signatures.MatchShroudRadarDraw + 14;
+            uint stealthCalcAddr = Signatures.MatchStealthCalcLook + 45;
+            uint stealthRadarAddr = Signatures.MatchStealthRadarRender + 20;
 
             byte[] origDozer1 = ReadBytesRaw(ProcessHandle, dozer1Addr, 10);
             byte[] origDozer2 = ReadBytesRaw(ProcessHandle, dozer2Addr, 8);
@@ -872,6 +887,8 @@ namespace ZhCommunityTrainer
             byte[] origStatusWorld = ReadBytesRaw(ProcessHandle, statusWorldAddr, 6);
             byte[] origPartStatus = ReadBytesRaw(ProcessHandle, partStatusAddr, 5);
             byte[] origRadarDraw = ReadBytesRaw(ProcessHandle, radarDrawAddr, 1);
+            byte[] origStealthCalc = ReadBytesRaw(ProcessHandle, stealthCalcAddr, 1);
+            byte[] origStealthRadar = ReadBytesRaw(ProcessHandle, stealthRadarAddr, 1);
 
             bool validScoped =
                 origDozer1 != null && origDozer1[0] == 0xD9 && origDozer1[6] == 0xD8 &&
@@ -888,6 +905,8 @@ namespace ZhCommunityTrainer
                 origStatusWorld != null && origStatusWorld[0] == 0x55 &&
                 origPartStatus != null && origPartStatus[0] == 0x57 && origPartStatus[1] == 0x8B && origPartStatus[2] == 0x7C && origPartStatus[3] == 0x24 && origPartStatus[4] == 0x10 &&
                 origRadarDraw != null && origRadarDraw[0] == 0x74 &&
+                origStealthCalc != null && origStealthCalc[0] == 0x04 &&
+                origStealthRadar != null && origStealthRadar[0] == 0x75 &&
                 Signatures.MatchShroudW3DRelease > w3dFill2Addr;
 
             if (!validScoped || !validShroud)
@@ -1084,6 +1103,10 @@ namespace ZhCommunityTrainer
             _revealPatches.Add(new CodePatch("Shroud_GetStatus", statusCellAddr, BuildJmpPatch(statusCellAddr, stubShroudCellVa, 5), origStatusCell));
             _revealPatches.Add(new CodePatch("Shroud_GetStatusWorld", statusWorldAddr, BuildJmpPatch(statusWorldAddr, stubShroudWorldVa, 6), origStatusWorld));
             _revealPatches.Add(new CodePatch("Shroud_PartObjStatus", partStatusAddr, BuildJmpPatch(partStatusAddr, stubPartStatusVa, 5), origPartStatus));
+
+            // Stealth reveal on 3D map (return STEALTHLOOK_VISIBLE_FRIENDLY=1 instead of INVISIBLE=5) & minimap radar
+            _revealStealthPatches.Add(new CodePatch("Stealth_CalcLook", stealthCalcAddr, new byte[] { 0x00 }, origStealthCalc));
+            _revealStealthPatches.Add(new CodePatch("Stealth_RadarRender", stealthRadarAddr, new byte[] { 0xEB }, origStealthRadar));
         }
 
         private static byte[] BuildJmpPatch(uint srcVa, uint dstVa, int totalLen)
@@ -1134,11 +1157,13 @@ namespace ZhCommunityTrainer
             _ammoPatches.Clear();
             _productionPatches.Clear();
             _revealPatches.Clear();
+            _revealStealthPatches.Clear();
 
             FastBuildEnabled = false;
             AmmoPatchEnabled = false;
             ProductionPatchEnabled = false;
             RevealMapEnabled = false;
+            RevealStealthEnabled = false;
             LockEnergy = false;
 
             if (ProcessHandle != IntPtr.Zero)
@@ -1158,6 +1183,7 @@ namespace ZhCommunityTrainer
                 SetAmmoPatch(false);
                 SetProductionPatch(false);
                 SetRevealMap(false);
+                SetRevealStealth(false);
             }
             LockEnergy = false;
             ClearTrackedObjects();
@@ -1440,6 +1466,22 @@ namespace ZhCommunityTrainer
             if (ok)
             {
                 RevealMapEnabled = enable;
+                return true;
+            }
+            return false;
+        }
+
+        public bool SetRevealStealth(bool enable)
+        {
+            if (!IsAttached || _revealStealthPatches.Count == 0)
+            {
+                RevealStealthEnabled = false;
+                return false;
+            }
+            bool ok = ApplyPatchList(_revealStealthPatches, enable);
+            if (ok)
+            {
+                RevealStealthEnabled = enable;
                 return true;
             }
             return false;
@@ -2213,7 +2255,7 @@ namespace ZhCommunityTrainer
         public const string CardGlobalRightHint = "Toggle · Auto Restore";
         public const string ScopeLabel = "Target";
         public const string ScopeSelfMsg = "Shift+M Target: Self Only (for F3 / F4 / Fast Produce)";
-        public const string ScopeAllMsg = "Shift+M Target: All Players (incl. AI; F6 fog is local only)";
+        public const string ScopeAllMsg = "Shift+M Target: All Players (incl. AI; F6/F7 are local only)";
 
         public const string RowF3Title = "Fast Build";
         public const string RowF3Sub = "Instant & full-HP buildings";
@@ -2221,6 +2263,8 @@ namespace ZhCommunityTrainer
         public const string RowF4Sub = "No weapon ammo consumption";
         public const string RowF6Title = "Reveal Map";
         public const string RowF6Sub = "Clear shroud anytime";
+        public const string RowF7Title = "Reveal Stealth";
+        public const string RowF7Sub = "Show stealthed units on map & radar";
         public const string RowProdTitle = "Fast Produce";
         public const string RowProdSub = "Instant units & upgrades";
 
@@ -2233,7 +2277,7 @@ namespace ZhCommunityTrainer
         public const string BtnRestoreAll = "Restore All Patches";
         public const string MsgRestoreNeedAttach = "generalszh.exe not attached; nothing to restore.";
         public const string MsgRestoredAll = "Restored all memory patches and locks.";
-        public const string BottomRightReadyFmt = "v2026-12-11 · AOB {0}/13 Ready";
+        public const string BottomRightReadyFmt = "v2026-12-11 · AOB {0}/15 Ready";
         public const string BottomRightWaiting = "v2026-12-11 · AOB Waiting";
 
         public const string StatusAttachedMatch = "Attached generalszh.exe · In Match";
@@ -2262,6 +2306,9 @@ namespace ZhCommunityTrainer
         public const string MsgF6On = "F6 Reveal Map: Enabled";
         public const string MsgF6Off = "F6 Reveal Map: Disabled & restored";
         public const string MsgF6Fail = "F6 Reveal Map failed: game not attached.";
+        public const string MsgF7On = "F7 Reveal Stealth: Enabled (visible on map & minimap)";
+        public const string MsgF7Off = "F7 Reveal Stealth: Disabled & restored";
+        public const string MsgF7Fail = "F7 Reveal Stealth failed: game not attached.";
         public const string MsgProdOn = "Shift+F Fast Produce: Enabled";
         public const string MsgProdOff = "Shift+S Normal Produce: Restored";
         public const string MsgProdFail = "Fast Produce failed: game not attached.";
@@ -2315,6 +2362,7 @@ namespace ZhCommunityTrainer
                 { "F4", "Toggle Infinite Ammo (No weapon ammo consumption)" },
                 { "F5", "General Boost (+200M Cash + Inf. Power + 5-Star + 25 Pts)" },
                 { "F6", "Toggle Reveal Map (Anytime in/before match, local only)" },
+                { "F7", "Toggle Reveal Stealth (Show enemy stealth units on map & radar)" },
                 { "Shift+F / S", "Enable Fast Produce (Units & tech) / Restore normal" },
                 { "Shift+M", "Switch Target Scope (Self / All for F3, F4 & Fast Produce)" }
             };
@@ -2385,7 +2433,7 @@ namespace ZhCommunityTrainer
         public const string CardGlobalRightHint = "开启生效 · 关闭还原";
         public const string ScopeLabel = "生效对象";
         public const string ScopeSelfMsg = "Shift+M 生效对象：仅自己（作用于 F3 / F4 / 快速建造）";
-        public const string ScopeAllMsg = "Shift+M 生效对象：全局（含电脑玩家，F6 迷雾仅影响本机）";
+        public const string ScopeAllMsg = "Shift+M 生效对象：全局（含电脑玩家，F6/F7 仅影响本机视野）";
 
         public const string RowF3Title = "快速建设";
         public const string RowF3Sub = "建筑秒建且直接满血";
@@ -2393,6 +2441,8 @@ namespace ZhCommunityTrainer
         public const string RowF4Sub = "武器弹药不消耗";
         public const string RowF6Title = "去战争迷雾";
         public const string RowF6Sub = "全图视野随时开关";
+        public const string RowF7Title = "显示隐形";
+        public const string RowF7Sub = "敌方隐形单位在地图与小地图显示";
         public const string RowProdTitle = "快速建造";
         public const string RowProdSub = "出兵与科技升级秒完成";
 
@@ -2405,7 +2455,7 @@ namespace ZhCommunityTrainer
         public const string BtnRestoreAll = "一键还原全部";
         public const string MsgRestoreNeedAttach = "尚未附加 generalszh.exe，无需还原。";
         public const string MsgRestoredAll = "已还原全部代码补丁与锁定状态。";
-        public const string BottomRightReadyFmt = "v2026-12-11 · AOB {0}/13 就绪";
+        public const string BottomRightReadyFmt = "v2026-12-11 · AOB {0}/15 就绪";
         public const string BottomRightWaiting = "v2026-12-11 · AOB 等待附加";
 
         public const string StatusAttachedMatch = "已附加 generalszh.exe · 局内就绪";
@@ -2434,6 +2484,9 @@ namespace ZhCommunityTrainer
         public const string MsgF6On = "F6 去战争迷雾：已开启";
         public const string MsgF6Off = "F6 去战争迷雾：已关闭并还原";
         public const string MsgF6Fail = "F6 去战争迷雾操作失败：尚未附加游戏。";
+        public const string MsgF7On = "F7 显示隐形：已开启（地图与小地图显示敌方隐形单位）";
+        public const string MsgF7Off = "F7 显示隐形：已关闭并还原";
+        public const string MsgF7Fail = "F7 显示隐形操作失败：尚未附加游戏。";
         public const string MsgProdOn = "Shift+F 快速建造：已开启";
         public const string MsgProdOff = "Shift+S 正常建造：已恢复";
         public const string MsgProdFail = "快速建造操作失败：尚未附加游戏。";
@@ -2487,6 +2540,7 @@ namespace ZhCommunityTrainer
                 { "F4", "弹药不减开关（武器弹药不消耗）" },
                 { "F5", "将军强化（+2亿金钱 + 无限电力 + 五星上将 + 25点数）" },
                 { "F6", "去战争迷雾开关（开局前后均可随时开关，仅影响本机视野）" },
+                { "F7", "显示隐形开关（敌方隐形单位在地图与小地图半透明/闪烁显示）" },
                 { "Shift+F / S", "开启快速建造（出兵与科技秒完成） / 恢复正常建造" },
                 { "Shift+M", "切换生效对象（仅自己 / 全局，作用于 F3、F4 与快速建造）" }
             };
@@ -3021,7 +3075,7 @@ namespace ZhCommunityTrainer
             StartPosition = FormStartPosition.CenterParent;
             ShowInTaskbar = false;
             AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new Size(556, 732);
+            ClientSize = new Size(556, 758);
             BackColor = pal.WinBg;
             KeyPreview = true;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
@@ -3391,6 +3445,7 @@ namespace ZhCommunityTrainer
         private ActionControl _rowFastBuild;
         private ActionControl _rowInfAmmo;
         private ActionControl _rowRevealMap;
+        private ActionControl _rowRevealStealth;
         private ActionControl _rowFastProd;
 
         private SurfaceBox _cardBottomRight;
@@ -3432,6 +3487,7 @@ namespace ZhCommunityTrainer
         private const int VK_F4 = 0x73;
         private const int VK_F5 = 0x74;
         private const int VK_F6 = 0x75;
+        private const int VK_F7 = 0x76;
         private const int VK_F = 0x46;
         private const int VK_M = 0x4D;
         private const int VK_S = 0x53;
@@ -3451,7 +3507,7 @@ namespace ZhCommunityTrainer
             StartPosition = FormStartPosition.CenterScreen;
             Font = new Font(UiText.UiFontName, 8.5f);
             AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new Size(790, 518);
+            ClientSize = new Size(790, 548);
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
 
             try
@@ -3631,10 +3687,10 @@ namespace ZhCommunityTrainer
             Controls.Add(_statusCard);
 
             // LEFT COLUMN (x=14, w=434)
-            // Card 1: 单位修改 (y=106, h=152)
+            // Card 1: 单位修改 (y=106, h=158)
             _cardUnit = new SurfaceBox();
             _cardUnit.Location = new Point(14, 106);
-            _cardUnit.Size = new Size(434, 152);
+            _cardUnit.Size = new Size(434, 158);
             _cardUnit.PaintOverlay = delegate(Graphics g, ThemePalette pal, Rectangle r)
             {
                 DrawModuleHeader(g, pal, r, pal.AccentBlue, UiText.CardUnitTitle, UiText.CardUnitSub);
@@ -3739,28 +3795,28 @@ namespace ZhCommunityTrainer
             btnF2.Click += delegate { TriggerF2(); };
             _cardUnit.Controls.Add(btnF2);
 
-            AddSingleUnitChip("[", UiText.ChipGodMode, 12, 110, 131, delegate
+            AddSingleUnitChip("[", UiText.ChipGodMode, 12, 114, 131, delegate
             {
                 if (!EnsureSubHotkeyEnabledForClick()) return;
                 TriggerSingleUnit(true, false, false, "[", UiText.ChipGodMode);
             });
 
-            AddSingleUnitChip("\\", UiText.ChipInfAmmo, 151, 110, 131, delegate
+            AddSingleUnitChip("\\", UiText.ChipInfAmmo, 151, 114, 131, delegate
             {
                 if (!EnsureSubHotkeyEnabledForClick()) return;
                 TriggerSingleUnit(false, true, false, "\\", UiText.ChipInfAmmo);
             });
 
-            AddSingleUnitChip("P", UiText.ChipFastRank, 290, 110, 132, delegate
+            AddSingleUnitChip("P", UiText.ChipFastRank, 290, 114, 132, delegate
             {
                 if (!EnsureSubHotkeyEnabledForClick()) return;
                 TriggerSingleUnit(false, false, true, "P", UiText.ChipFastRankDesc);
             });
 
-            // Card 2: 将军与资源 (y=268, h=214 -> bottom=482)
+            // Card 2: 将军与资源 (y=274, h=238 -> bottom=512)
             _cardGen = new SurfaceBox();
-            _cardGen.Location = new Point(14, 268);
-            _cardGen.Size = new Size(434, 214);
+            _cardGen.Location = new Point(14, 274);
+            _cardGen.Size = new Size(434, 238);
             _cardGen.PaintOverlay = delegate(Graphics g, ThemePalette pal, Rectangle r)
             {
                 DrawModuleHeader(g, pal, r, pal.AccentAmber, UiText.CardGenTitle, null, UiText.CardGenRightHint);
@@ -3769,8 +3825,8 @@ namespace ZhCommunityTrainer
 
             // F5 Neutral Hero Card
             ActionControl btnF5 = new ActionControl();
-            btnF5.Location = new Point(12, 44);
-            btnF5.Size = new Size(410, 58);
+            btnF5.Location = new Point(12, 46);
+            btnF5.Size = new Size(410, 60);
             btnF5.PaintHandler = delegate(Graphics g, ThemePalette pal, Rectangle r, bool hover, bool pressed)
             {
                 UiDraw.FillRoundRect(g, hover ? pal.SurfaceHover : pal.Surface2, r, 10);
@@ -3808,29 +3864,29 @@ namespace ZhCommunityTrainer
             SurfaceBox subRes = new SurfaceBox();
             subRes.UseCardShadowBg = false;
             subRes.CornerRadius = 10;
-            subRes.Location = new Point(12, 112);
-            subRes.Size = new Size(200, 92);
+            subRes.Location = new Point(12, 116);
+            subRes.Size = new Size(200, 110);
             subRes.PaintOverlay = delegate(Graphics g, ThemePalette pal, Rectangle r)
             {
                 using (SolidBrush br = new SolidBrush(pal.Text))
                 using (SolidBrush brDim = new SolidBrush(pal.TextDim))
                 {
-                    g.DrawString(UiText.SubResTitle, _fBodyBold, br, 10, 6);
+                    g.DrawString(UiText.SubResTitle, _fBodyBold, br, 10, 8);
                     StringFormat sf = new StringFormat();
                     sf.Alignment = StringAlignment.Far;
-                    g.DrawString(UiText.SubResRight, _fSub, brDim, r.Width - 10, 7, sf);
+                    g.DrawString(UiText.SubResRight, _fSub, brDim, r.Width - 10, 9, sf);
                 }
             };
             _cardGen.Controls.Add(subRes);
 
-            AddSplitSubButton(subRes, ";", UiText.BtnAddMoneyTitle, UiText.BtnAddMoneyTag, 8, 27, 184, delegate
+            AddSplitSubButton(subRes, ";", UiText.BtnAddMoneyTitle, UiText.BtnAddMoneyTag, 8, 34, 184, delegate
             {
                 if (!EnsureSubHotkeyEnabledForClick()) return;
                 TriggerAddMoney();
             });
 
             _btnInfPowerRow = new ActionControl();
-            _btnInfPowerRow.Location = new Point(8, 58);
+            _btnInfPowerRow.Location = new Point(8, 71);
             _btnInfPowerRow.Size = new Size(184, 27);
             _btnInfPowerRow.PaintHandler = delegate(Graphics g, ThemePalette pal, Rectangle r, bool hover, bool pressed)
             {
@@ -3854,38 +3910,38 @@ namespace ZhCommunityTrainer
             SurfaceBox subRank = new SurfaceBox();
             subRank.UseCardShadowBg = false;
             subRank.CornerRadius = 10;
-            subRank.Location = new Point(222, 112);
-            subRank.Size = new Size(200, 92);
+            subRank.Location = new Point(222, 116);
+            subRank.Size = new Size(200, 110);
             subRank.PaintOverlay = delegate(Graphics g, ThemePalette pal, Rectangle r)
             {
                 using (SolidBrush br = new SolidBrush(pal.Text))
                 using (SolidBrush brDim = new SolidBrush(pal.TextDim))
                 {
-                    g.DrawString(UiText.SubRankTitle, _fBodyBold, br, 10, 6);
+                    g.DrawString(UiText.SubRankTitle, _fBodyBold, br, 10, 8);
                     StringFormat sf = new StringFormat();
                     sf.Alignment = StringAlignment.Far;
-                    g.DrawString(UiText.SubRankRight, _fSub, brDim, r.Width - 10, 7, sf);
+                    g.DrawString(UiText.SubRankRight, _fSub, brDim, r.Width - 10, 9, sf);
                 }
             };
             _cardGen.Controls.Add(subRank);
 
-            AddSplitSubButton(subRank, ",", UiText.BtnFiveStarTitle, null, 8, 27, 184, delegate
+            AddSplitSubButton(subRank, ",", UiText.BtnFiveStarTitle, null, 8, 34, 184, delegate
             {
                 if (!EnsureSubHotkeyEnabledForClick()) return;
                 TriggerFiveStar();
             });
 
-            AddSplitSubButton(subRank, ".", UiText.BtnGenPtsTitle, null, 8, 58, 184, delegate
+            AddSplitSubButton(subRank, ".", UiText.BtnGenPtsTitle, null, 8, 71, 184, delegate
             {
                 if (!EnsureSubHotkeyEnabledForClick()) return;
                 TriggerGeneralPoints();
             });
 
             // RIGHT COLUMN (x=460, w=316)
-            // Top Card: 全局开关 (y=106, h=286 -> pulled up, NO bottom footer!)
+            // Top Card: 全局开关 (y=106, h=318 -> 5 compact rows)
             _cardGlobal = new SurfaceBox();
             _cardGlobal.Location = new Point(460, 106);
-            _cardGlobal.Size = new Size(316, 286);
+            _cardGlobal.Size = new Size(316, 318);
             _cardGlobal.PaintOverlay = delegate(Graphics g, ThemePalette pal, Rectangle r)
             {
                 DrawModuleHeader(g, pal, r, pal.AccentEmerald, UiText.CardGlobalTitle, null, UiText.CardGlobalRightHint);
@@ -3901,13 +3957,14 @@ namespace ZhCommunityTrainer
                     g.DrawString(UiText.ScopeLabel, _fBodyBold, br, scopeBox.X + 8 + kw + 8, scopeBox.Y + 9);
                 }
 
-                // Divider below scope bar
+                // Dividers between 5 global toggle rows
                 using (Pen pen = new Pen(pal.Border))
                 {
                     g.DrawLine(pen, 0, 82, r.Width, 82);
-                    g.DrawLine(pen, 0, 132, r.Width, 132);
-                    g.DrawLine(pen, 0, 182, r.Width, 182);
-                    g.DrawLine(pen, 0, 232, r.Width, 232);
+                    g.DrawLine(pen, 0, 129, r.Width, 129);
+                    g.DrawLine(pen, 0, 176, r.Width, 176);
+                    g.DrawLine(pen, 0, 223, r.Width, 223);
+                    g.DrawLine(pen, 0, 270, r.Width, 270);
                 }
             };
             Controls.Add(_cardGlobal);
@@ -3931,22 +3988,26 @@ namespace ZhCommunityTrainer
                 delegate { return _backend.FastBuildEnabled; },
                 delegate { ToggleFastBuild(); });
 
-            _rowInfAmmo = AddGlobalSwitchRow("F4", UiText.RowF4Title, UiText.RowF4Sub, 133,
+            _rowInfAmmo = AddGlobalSwitchRow("F4", UiText.RowF4Title, UiText.RowF4Sub, 130,
                 delegate { return _backend.AmmoPatchEnabled; },
                 delegate { ToggleAmmoPatch(); });
 
-            _rowRevealMap = AddGlobalSwitchRow("F6", UiText.RowF6Title, UiText.RowF6Sub, 183,
+            _rowRevealMap = AddGlobalSwitchRow("F6", UiText.RowF6Title, UiText.RowF6Sub, 177,
                 delegate { return _backend.RevealMapEnabled; },
                 delegate { ToggleRevealMap(); });
 
-            _rowFastProd = AddGlobalSwitchRow("Shift+F/S", UiText.RowProdTitle, UiText.RowProdSub, 233,
+            _rowRevealStealth = AddGlobalSwitchRow("F7", UiText.RowF7Title, UiText.RowF7Sub, 224,
+                delegate { return _backend.RevealStealthEnabled; },
+                delegate { ToggleRevealStealth(); });
+
+            _rowFastProd = AddGlobalSwitchRow("Shift+F/S", UiText.RowProdTitle, UiText.RowProdSub, 271,
                 delegate { return _backend.ProductionPatchEnabled; },
                 delegate { ToggleProductionPatch(); });
 
-            // Bottom-Right Gap Controls Card (x=460, y=402, w=316, h=80 -> flush with bottom 482)
+            // Bottom-Right Gap Controls Card (x=460, y=434, w=316, h=78 -> flush with bottom 512)
             _cardBottomRight = new SurfaceBox();
-            _cardBottomRight.Location = new Point(460, 402);
-            _cardBottomRight.Size = new Size(316, 80);
+            _cardBottomRight.Location = new Point(460, 434);
+            _cardBottomRight.Size = new Size(316, 78);
             Controls.Add(_cardBottomRight);
 
             _chkSubHotkeys = new CustomCheck();
@@ -4004,9 +4065,9 @@ namespace ZhCommunityTrainer
             };
             _cardBottomRight.Controls.Add(_btnRestoreAll);
 
-            // Slim Bottom Status Bar (y=490, h=28)
+            // Slim Bottom Status Bar (y=520, h=27)
             _bottomBar = new EdgePanel();
-            _bottomBar.Location = new Point(1, 490);
+            _bottomBar.Location = new Point(1, 520);
             _bottomBar.Size = new Size(ClientSize.Width - 2, 27);
             _bottomBar.Paint += delegate(object sender, PaintEventArgs e)
             {
@@ -4031,7 +4092,7 @@ namespace ZhCommunityTrainer
                 {
                     g.DrawString(_footerMsg, _fSub, br, 14, 6);
                 }
-                int sigCount = (_attached && _backend.Signatures != null) ? _backend.Signatures.ResolvedCount : 13;
+                int sigCount = (_attached && _backend.Signatures != null) ? _backend.Signatures.ResolvedCount : 15;
                 string rightText = _attached ? string.Format(UiText.BottomRightReadyFmt, sigCount) : UiText.BottomRightWaiting;
                 using (SolidBrush brR = new SolidBrush(_attached ? _pal.GreenText : _pal.TextDim))
                 {
@@ -4103,7 +4164,7 @@ namespace ZhCommunityTrainer
         {
             ActionControl row = new ActionControl();
             row.Location = new Point(1, y);
-            row.Size = new Size(314, 49);
+            row.Size = new Size(314, 46);
             row.PaintHandler = delegate(Graphics g, ThemePalette pal, Rectangle r, bool hover, bool pressed)
             {
                 if (hover)
@@ -4114,15 +4175,15 @@ namespace ZhCommunityTrainer
                     }
                 }
                 int kw;
-                UiDraw.DrawKeyCap(g, pal, _fMono, hotkey, 11, 14, 28, 21, out kw);
+                UiDraw.DrawKeyCap(g, pal, _fMono, hotkey, 11, 12, 28, 21, out kw);
                 int tx = 11 + kw + 9;
                 using (SolidBrush brT = new SolidBrush(pal.Text))
                 using (SolidBrush brS = new SolidBrush(pal.TextDim))
                 {
-                    g.DrawString(title, _fBodyBold, brT, tx, 7);
-                    g.DrawString(sub, _fSub, brS, tx, 26);
+                    g.DrawString(title, _fBodyBold, brT, tx, 6);
+                    g.DrawString(sub, _fSub, brS, tx, 24);
                 }
-                UiDraw.DrawSwitch(g, pal, new Rectangle(r.Width - 51, 14, 40, 21), getOn());
+                UiDraw.DrawSwitch(g, pal, new Rectangle(r.Width - 51, 12, 40, 21), getOn());
             };
             row.Click += onClick;
             _cardGlobal.Controls.Add(row);
@@ -4606,6 +4667,7 @@ namespace ZhCommunityTrainer
             if (IsKeyRising(VK_F4)) ToggleAmmoPatch();
             if (IsKeyRising(VK_F5)) TriggerF5();
             if (IsKeyRising(VK_F6)) ToggleRevealMap();
+            if (IsKeyRising(VK_F7)) ToggleRevealStealth();
 
             bool fRising = IsKeyRising(VK_F);
             bool sRising = IsKeyRising(VK_S);
@@ -4718,6 +4780,23 @@ namespace ZhCommunityTrainer
             {
                 _rowRevealMap.Invalidate();
                 SetMessage(UiText.MsgF6Fail, true);
+                _sound.PlayWarn();
+            }
+        }
+
+        private void ToggleRevealStealth()
+        {
+            bool target = !_backend.RevealStealthEnabled;
+            if (_backend.SetRevealStealth(target))
+            {
+                _rowRevealStealth.Invalidate();
+                SetMessage(target ? UiText.MsgF7On : UiText.MsgF7Off, false);
+                if (target) _sound.PlayEnable(); else _sound.PlayDisable();
+            }
+            else
+            {
+                _rowRevealStealth.Invalidate();
+                SetMessage(UiText.MsgF7Fail, true);
                 _sound.PlayWarn();
             }
         }
@@ -4867,6 +4946,7 @@ namespace ZhCommunityTrainer
             _rowFastBuild.Invalidate();
             _rowInfAmmo.Invalidate();
             _rowRevealMap.Invalidate();
+            _rowRevealStealth.Invalidate();
             _rowFastProd.Invalidate();
             _btnInfPowerRow.Invalidate();
             _btnClearTracked.Invalidate();
@@ -4932,7 +5012,7 @@ namespace ZhCommunityTrainer
 
                 lines.Add("Target: " + exePath);
                 lines.Add(string.Format("ImageBase=0x{0:X8}, .text VA=0x{1:X8}, Size=0x{2:X}", pe.ImageBase, textVa, copyLen));
-                lines.Add(string.Format("Resolved: {0}/13 (IsReady={1})", sigs.ResolvedCount, sigs.IsReady));
+                lines.Add(string.Format("Resolved: {0}/15 (IsReady={1})", sigs.ResolvedCount, sigs.IsReady));
                 lines.AddRange(sigs.DiagnosticLines);
 
                 // Verify cave emitter builds cleanly with zero out-of-range branches
