@@ -112,8 +112,9 @@ namespace ZhCommunityTrainer
 
         private void UpdateActionAvailability()
         {
-            bool liveUnit = _attached && (_backend.CanUseResources ? _inMatch : _backend.CanUseUnits);
-            bool liveGen = _attached && _inMatch;
+            bool interactive = _attached && _backend.IsInInteractiveMatch();
+            bool liveUnit = interactive && (_backend.CanUseResources ? _inMatch : true);
+            bool liveGen = interactive && _inMatch;
             _cardUnit.Enabled = liveUnit && _backend.CanUseUnits;
             _cardGen.Enabled = liveGen && _backend.CanUseResources;
             _cardGlobal.Enabled = _attached && _backend.HasAnyGlobalSwitch;
@@ -296,8 +297,9 @@ namespace ZhCommunityTrainer
                 bool aobPartial = scan != null && !scan.IsReady;
                 state = aobPartial ? LabelFor("部分兼容", "Partial match") : LabelFor("部分功能受限", "Limited mode");
                 hint = aobPartial
-                    ? string.Format(LabelFor("已匹配 {0}/15 项特征码，未兼容功能已置灰；点击右下角 AOB 查看详情。",
-                                             "{0}/15 signatures matched. Unsupported features disabled; click AOB for details."), scan.ResolvedCount)
+                    ? string.Format(LabelFor("已匹配 {0}/{1} 项特征码，未兼容功能已置灰；点击右下角 AOB 查看详情。",
+                                             "{0}/{1} signatures matched. Unsupported features disabled; click AOB for details."),
+                                             scan.ResolvedCount, (int)SignatureId.Count)
                     : LabelFor("部分功能初始化受限并已置灰，点击右下角 AOB 查看详情。",
                                "Some features failed to initialize and were disabled. Click AOB for details.");
             }
@@ -602,7 +604,8 @@ namespace ZhCommunityTrainer
                 },delegate
                 {
                     using (AobDetailsForm dlg=new AobDetailsForm(_pal,_backend)) dlg.ShowDialog(this);
-                },LabelFor("查看 15 项特征码的匹配结果及关联功能","Inspect each of the 15 compatibility checks"));
+                },LabelFor(string.Format("查看 {0} 项特征码的匹配结果及关联功能", (int)SignatureId.Count),
+                           string.Format("Inspect each of the {0} compatibility checks", (int)SignatureId.Count)));
         }
 
         public void ApplyTheme(ThemeMode mode)

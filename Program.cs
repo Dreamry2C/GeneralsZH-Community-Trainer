@@ -280,6 +280,7 @@ namespace ZhCommunityTrainer
         ThePlayerList,
         TheInGameUI,
         TheWritableGlobalData,
+        TheGameLogic,
         DozerBuild_F3,
         WeaponAmmo_F4,
         Production_ShiftF,
@@ -302,6 +303,8 @@ namespace ZhCommunityTrainer
         public uint PtrThePlayerList;
         public uint PtrTheInGameUI;
         public uint PtrTheWritableGlobalData;
+        public uint PtrTheGameLogic;
+        public uint GameModeOffset;
 
         public uint MatchDozerBuild;
         public uint MatchWeaponAmmo;
@@ -491,6 +494,7 @@ namespace ZhCommunityTrainer
         public const string PatThePlayerList = "84 C0 75 0E 8B 0D ?? ?? ?? ?? 8B 49 0C E9 ?? ?? ?? ?? C3";
         public const string PatTheInGameUI = "8B 0D ?? ?? ?? ?? 8B 11 FF 92 D8 00 00 00 50 8D";
         public const string PatTheWritableGlobalData = "8B 0D ?? ?? ?? ?? 8A 81 71 0A 00 00 84 C0 B8 01 00 00 00 74 04";
+        public const string PatTheGameLogic = "A1 ?? ?? ?? ?? 53 56 57 8B 80 ?? ?? 00 00 83 F8 06 74 09 83 F8 04 0F 85";
         public const string PatDozerBuild = "D9 05 ?? ?? ?? ?? D8 74 24 14 D9 86 9C 01 00 00 D8 C1 D9 9E 9C 01 00 00 8B 03 DD D8 89 44 24 10 FF 50 10 D8 74 24 14";
         public const string PatWeaponAmmo = "8B 4E 30 8B 46 14 49 48 89 4E 30 89 46 14 0F 85";
         public const string PatProduction = "DB 47 14 89 44 24 10 DB 44 24 10 DE F9 D8 0D ?? ?? ?? ?? D9 57 10 D8 1D ?? ?? ?? ?? DF E0 F6 C4 01 0F 85";
@@ -542,6 +546,24 @@ namespace ZhCommunityTrainer
                     set.PtrTheWritableGlobalData = BitConverter.ToUInt32(codeBuf, off);
                     set.MarkResolved(SignatureId.TheWritableGlobalData);
                     set.DiagnosticLines.Add(string.Format("  -> PtrTheWritableGlobalData = 0x{0:X8}", set.PtrTheWritableGlobalData));
+                }
+            }
+
+            uint hitGameLogic = FindUnique(codeBuf, codeBaseVa, SignatureId.TheGameLogic, PatTheGameLogic, set);
+            if (hitGameLogic != 0)
+            {
+                int off = (int)(hitGameLogic - codeBaseVa);
+                if (off + 14 <= codeBuf.Length)
+                {
+                    uint ptrGameLogic = BitConverter.ToUInt32(codeBuf, off + 1);
+                    uint gameModeOff = BitConverter.ToUInt32(codeBuf, off + 10);
+                    if (ptrGameLogic != 0 && gameModeOff < 0x1000)
+                    {
+                        set.PtrTheGameLogic = ptrGameLogic;
+                        set.GameModeOffset = gameModeOff;
+                        set.MarkResolved(SignatureId.TheGameLogic);
+                        set.DiagnosticLines.Add(string.Format("  -> PtrTheGameLogic = 0x{0:X8}, m_gameMode=0x{1:X}", ptrGameLogic, gameModeOff));
+                    }
                 }
             }
 
@@ -1435,10 +1457,28 @@ namespace ZhCommunityTrainer
             return fgPid == (uint)AttachedPid;
         }
 
+        public bool IsInInteractiveMatch()
+        {
+            if (!IsAttached) return false;
+            if (!Signatures.IsResolved(SignatureId.TheGameLogic)) return true;
+            uint gameLogic;
+            if (!TryReadUInt32(Signatures.PtrTheGameLogic, out gameLogic) || !IsValidUserPtr(gameLogic))
+            {
+                return false;
+            }
+            int mode;
+            if (!TryReadInt32(gameLogic + Signatures.GameModeOffset, out mode))
+            {
+                return false;
+            }
+            // GameMode: 0=SINGLE_PLAYER, 1=LAN, 2=SKIRMISH, 3=REPLAY, 4=SHELL, 5=INTERNET, 6=NONE
+            return mode >= 0 && mode < 6 && mode != 4;
+        }
+
         public bool TryGetLocalPlayer(out uint localPlayer)
         {
             localPlayer = 0;
-            if (!CanUseResources) return false;
+            if (!CanUseResources || !IsInInteractiveMatch()) return false;
             uint playerList;
             if (!TryReadUInt32(Signatures.PtrThePlayerList, out playerList) || !IsValidUserPtr(playerList))
             {
@@ -1481,7 +1521,7 @@ namespace ZhCommunityTrainer
         public List<uint> GetSelectedObjects()
         {
             List<uint> result = new List<uint>();
-            if (!CanUseUnits) return result;
+            if (!CanUseUnits || !IsInInteractiveMatch()) return result;
 
             uint inGameUI;
             if (!TryReadUInt32(Signatures.PtrTheInGameUI, out inGameUI) || !IsValidUserPtr(inGameUI))
@@ -1702,7 +1742,7 @@ namespace ZhCommunityTrainer
 
         public void TickMaintenance()
         {
-            if (!IsAttached) return;
+            if (!IsAttached || !IsInInteractiveMatch()) return;
 
             uint player;
             if (TryGetLocalPlayer(out player))
@@ -2537,7 +2577,7 @@ namespace ZhCommunityTrainer
             {
                 { "Target", "TheSuperHackers generalszh.exe only. Original Generals.exe is unsupported." },
                 { "Project", HelpInfoRepoUrl },
-                { "Setup", "Portable EXE. Click AOB in the status bar to check all 15 signatures." },
+                { "Setup", string.Format("Portable EXE. Click AOB in the status bar to check all {0} signatures.", (int)SignatureId.Count) },
                 { "Scope", "Offline campaigns and skirmishes only. Multiplayer will desync." },
                 { "Usage", "Click or drag to select targets. Exit to restore patches and fog of war." }
             };
@@ -2714,7 +2754,7 @@ namespace ZhCommunityTrainer
             {
                 { "适配对象", "仅支持 TheSuperHackers 开源社区版 generalszh.exe，不支持原版 Generals.exe。" },
                 { "项目地址", HelpInfoRepoUrl },
-                { "技术特性", "单文件运行，自动定位特征码。点击底栏 AOB 可查看 15 个点位的匹配详情。" },
+                { "技术特性", string.Format("单文件运行，自动定位特征码。点击底栏 AOB 可查看 {0} 个点位的匹配详情。", (int)SignatureId.Count) },
                 { "使用范围", "仅限单人战役和离线遭遇战，联机使用会导致 CRC 不同步。" },
                 { "操作说明", "左键点选或框选目标即可，无需双击。退出时自动还原补丁和战争迷雾。" }
             };
@@ -4036,7 +4076,7 @@ namespace ZhCommunityTrainer
 
                 lines.Add("Target: " + exePath);
                 lines.Add(string.Format("ImageBase=0x{0:X8}, .text VA=0x{1:X8}, Size=0x{2:X}", pe.ImageBase, textVa, copyLen));
-                lines.Add(string.Format("Resolved: {0}/15 (IsReady={1})", sigs.ResolvedCount, sigs.IsReady));
+                lines.Add(string.Format("Resolved: {0}/{1} (IsReady={2})", sigs.ResolvedCount, (int)SignatureId.Count, sigs.IsReady));
                 lines.AddRange(sigs.DiagnosticLines);
 
                 // Verify cave emitter builds cleanly with zero out-of-range branches

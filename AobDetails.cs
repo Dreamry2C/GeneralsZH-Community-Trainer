@@ -39,7 +39,7 @@ namespace ZhCommunityTrainer
         private const string Shortcuts = "Ctrl+C   Copy      ·      Esc   Close";
         private static readonly string[] ResultNames = { "Not scanned", "Missing", "Multiple hits", "Bad layout", "Passed" };
         private static readonly string[] Features = {
-            "Player list and resources", "Selected units", "Global game data",
+            "Player list and resources", "Selected units", "Global game data", "Game mode and match state",
             "F3   Construction", "F4   Ammunition", "Shift+F   Production and research",
             "F6   Shroud grid", "F6   World visibility", "F6   Terrain visibility",
             "F6   3D shroud rendering", "F6   Object visibility", "F6   Minimap shroud",
@@ -55,7 +55,7 @@ namespace ZhCommunityTrainer
         private const string Shortcuts = "Ctrl+C   复制      ·      Esc   关闭";
         private static readonly string[] ResultNames = { "未扫描", "未匹配", "多处匹配", "结构不符", "通过" };
         private static readonly string[] Features = {
-            "玩家列表与资源", "选中单位", "全局游戏数据",
+            "玩家列表与资源", "选中单位", "全局游戏数据", "游戏模式与对局判定",
             "F3   建筑秒建", "F4   弹药不减", "Shift+F   快速出兵与研发",
             "F6   迷雾网格", "F6   世界坐标视野", "F6   地形视野",
             "F6   三维迷雾渲染", "F6   物体可见性", "F6   小地图迷雾",
