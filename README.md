@@ -5,7 +5,7 @@
 面向 **TheSuperHackers 开源社区版** `generalszh.exe`（[GeneralsGameCode](https://github.com/TheSuperHackers/GeneralsGameCode)）的轻量级单文件绿色内存修改器，适用于基于社区版运行的《命令与征服：将军 - 绝命时刻》及各类 Mod（如五星之光等）。
 
 > [!IMPORTANT]
-> - **适配对象**：仅适配 **TheSuperHackers 开源社区版 `generalszh.exe`**。已实测适配 [`weekly-2026-12-11`](https://github.com/TheSuperHackers/GeneralsGameCode/releases/tag/weekly-2026-12-11) 与 `weekly-2026-12-04` 版本（15/15 组 AOB 特征码全部通过）；**其他周构建或历史/后续版本由于代码或编译改动，可能会出现不适配的情况**（建议先用 `--self-test` 自检验证）。**不支持**原版 `Generals.exe` / `game.dat`（若检测到原版进程启动，主界面顶部状态栏会自动变红提示）。
+> - **适配对象**：仅适配 **TheSuperHackers 开源社区版 `generalszh.exe`**。已实测适配 [`weekly-2026-12-18`](https://github.com/TheSuperHackers/GeneralsGameCode/releases/tag/weekly-2026-12-18)、[`weekly-2026-12-11`](https://github.com/TheSuperHackers/GeneralsGameCode/releases/tag/weekly-2026-12-11) 与 `weekly-2026-12-04` 版本（15/15 组 AOB 特征码全部通过）；**其他周构建或历史/后续版本由于代码或编译改动，可能会出现不适配的情况**（建议先用 `--self-test` 自检验证）。**不支持**原版 `Generals.exe` / `game.dat`（若检测到原版进程启动，主界面顶部状态栏会自动变红提示）。
 > - **使用范围**：**仅限单人战役 / 遭遇战**，联机对战修改内存会触发 CRC 不同步。
 
 ---
@@ -22,9 +22,9 @@
 
 ---
 
-## Release 版本说明（当前版本：`v2026-12-11`）
+## Release 版本说明（当前版本：`v2026-12-18`）
 
-预编译可执行文件位于 `release/` 目录（对应 GitHub Releases [`v2026-12-11`](https://github.com/Dreamry2C/GeneralsZH-Community-Trainer/releases/tag/v2026-12-11)，已实测适配 `weekly-2026-12-11`）：
+预编译可执行文件位于 `release/` 目录（对应 GitHub Releases [`v2026-12-18`](https://github.com/Dreamry2C/GeneralsZH-Community-Trainer/releases/tag/v2026-12-18)，已实测适配 `weekly-2026-12-18` 与 `weekly-2026-12-11`）：
 
 | 文件名 | 语言版本 | 说明 |
 | --- | --- | --- |

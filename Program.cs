@@ -13,11 +13,11 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle(ZhCommunityTrainer.UiText.MainWindowTitle)]
-[assembly: AssemblyDescription("Trainer for TheSuperHackers GeneralsGameCode (weekly-2026-12-11)")]
+[assembly: AssemblyDescription("Trainer for TheSuperHackers GeneralsGameCode (weekly-2026-12-11 / 12-18)")]
 [assembly: AssemblyCopyright("Copyright (C) 2026 Mr.chen (Dreamry2C) - GNU GPL v3.0")]
-[assembly: AssemblyVersion("2026.12.11.0")]
-[assembly: AssemblyFileVersion("2026.12.11.0")]
-[assembly: AssemblyInformationalVersion("v2026-12-11")]
+[assembly: AssemblyVersion("2026.12.18.0")]
+[assembly: AssemblyFileVersion("2026.12.18.0")]
+[assembly: AssemblyInformationalVersion("v2026-12-18")]
 
 namespace ZhCommunityTrainer
 {
@@ -311,6 +311,7 @@ namespace ZhCommunityTrainer
         public uint MatchShroudFlatTerrain;
         public uint MatchShroudW3DRenderCopy;
         public uint MatchShroudW3DRelease;
+        public int ShroudW3DVariant; // 1 = 12-11 (dl), 2 = 12-04 / 12-18 (cl)
         public uint MatchShroudPartStatus;
         public uint MatchShroudRadarDraw;
         public uint MatchStealthCalcLook;
@@ -487,6 +488,7 @@ namespace ZhCommunityTrainer
         public const string PatShroudGetStatusWorld = "55 8B EC 83 EC 08 8B 45 0C 8B D1 53 56 D9 00 D8 62 10";
         public const string PatShroudFlatTerrain = "8B 87 8C 05 00 00 85 C0 75 25 8B 8F 38 05 00 00 85 C9 74 1B";
         public const string PatShroudW3DRenderCopy = "8B D8 8A 46 35 84 C0 89 5D EC 74 10 8A 56 36 53 52 8B CE C6 46 35 00 E8 ?? ?? ?? ?? 8B 46 20";
+        public const string PatShroudW3DRenderCopyV2 = "8A 4E 35 89 45 FC 84 C9 74 10 8A 4E 36 50 51 8B CE C6 46 35 00 E8 ?? ?? ?? ?? 8B 46 20";
         public const string PatShroudPartStatus = "8A 48 44 84 C9 75 13 8B 4C 24 0C 33 C0 C7 44 8E 30 00 00 00 00 5E 59 C2 04 00 57 8B 7C 24 10 8B 44 BE 30";
         public const string PatShroudRadarDraw = "8B 0D ?? ?? ?? ?? 8A 81 71 0A 00 00 84 C0 74 2D 8B 44 24 1C 6A 02 6A FF";
         public const string PatStealthCalcLook = "A9 00 00 02 00 89 4C 24 10 74 14 33 C0 83 FE 02 0F 94 C0 5F 5E 83 C0 03 5D 83 C4 08 C2 08 00 8B C6 5F 83 E8 02 5E F7 D8 1B C0 5D 83 E0 04 40";
@@ -551,9 +553,14 @@ namespace ZhCommunityTrainer
             set.MatchShroudFlatTerrain = FindUnique(codeBuf, codeBaseVa, SignatureId.Shroud_FlatTerrain, PatShroudFlatTerrain, set);
             if (set.MatchShroudFlatTerrain != 0) set.MarkResolved(SignatureId.Shroud_FlatTerrain);
 
-            set.MatchShroudW3DRenderCopy = FindUnique(codeBuf, codeBaseVa, SignatureId.Shroud_W3DRenderCopy, PatShroudW3DRenderCopy, set);
-            if (set.MatchShroudW3DRenderCopy != 0)
+            List<uint> w3dHits1 = AobScanner.ScanBuffer(codeBuf, codeBaseVa, AobScanner.ParsePattern(PatShroudW3DRenderCopy), 2);
+            List<uint> w3dHits2 = AobScanner.ScanBuffer(codeBuf, codeBaseVa, AobScanner.ParsePattern(PatShroudW3DRenderCopyV2), 2);
+            if (w3dHits1.Count == 1 && w3dHits2.Count == 0)
             {
+                set.MatchShroudW3DRenderCopy = w3dHits1[0];
+                set.ShroudW3DVariant = 1;
+                set.Results[(int)SignatureId.Shroud_W3DRenderCopy] = SignatureResult.InvalidLayout;
+                set.DiagnosticLines.Add(string.Format("[OK] {0} (v1): 0x{1:X8}", SignatureId.Shroud_W3DRenderCopy, set.MatchShroudW3DRenderCopy));
                 int startOff = (int)(set.MatchShroudW3DRenderCopy - codeBaseVa);
                 int maxScan = Math.Min(startOff + 0x100, codeBuf.Length - 6);
                 for (int i = startOff + 32; i <= maxScan; i++)
@@ -567,6 +574,32 @@ namespace ZhCommunityTrainer
                         break;
                     }
                 }
+            }
+            else if (w3dHits2.Count == 1 && w3dHits1.Count == 0)
+            {
+                set.MatchShroudW3DRenderCopy = w3dHits2[0];
+                set.ShroudW3DVariant = 2;
+                set.Results[(int)SignatureId.Shroud_W3DRenderCopy] = SignatureResult.InvalidLayout;
+                set.DiagnosticLines.Add(string.Format("[OK] {0} (v2): 0x{1:X8}", SignatureId.Shroud_W3DRenderCopy, set.MatchShroudW3DRenderCopy));
+                int startOff = (int)(set.MatchShroudW3DRenderCopy - codeBaseVa);
+                int maxScan = Math.Min(startOff + 0x120, codeBuf.Length - 7);
+                for (int i = startOff + 30; i <= maxScan; i++)
+                {
+                    if (codeBuf[i] == 0x8B && codeBuf[i + 1] == 0x75 && codeBuf[i + 2] == 0xFC &&
+                        codeBuf[i + 3] == 0x5F && codeBuf[i + 4] == 0x5B && codeBuf[i + 5] == 0x85 && codeBuf[i + 6] == 0xF6)
+                    {
+                        set.MatchShroudW3DRelease = codeBaseVa + (uint)i;
+                        set.MarkResolved(SignatureId.Shroud_W3DRenderCopy);
+                        set.DiagnosticLines.Add(string.Format("  -> ShroudRelease = 0x{0:X8}", set.MatchShroudW3DRelease));
+                        break;
+                    }
+                }
+            }
+            else
+            {
+                int totalW3dHits = w3dHits1.Count + w3dHits2.Count;
+                set.Results[(int)SignatureId.Shroud_W3DRenderCopy] = totalW3dHits == 0 ? SignatureResult.Missing : SignatureResult.Ambiguous;
+                set.DiagnosticLines.Add(string.Format("[FAIL] {0}: v1={1}, v2={2}", SignatureId.Shroud_W3DRenderCopy, w3dHits1.Count, w3dHits2.Count));
             }
 
             set.MatchShroudPartStatus = FindUnique(codeBuf, codeBaseVa, SignatureId.Shroud_PartObjStatus, PatShroudPartStatus, set);
@@ -916,10 +949,11 @@ namespace ZhCommunityTrainer
             uint ammoAddr = Signatures.MatchWeaponAmmo;
             uint prodAddr = Signatures.MatchProduction + 33;
 
+            bool isW3dV2 = Signatures.ShroudW3DVariant == 2;
             uint flatShroudAddr = Signatures.MatchShroudFlatTerrain + 18;
-            uint w3dFill1Addr = Signatures.MatchShroudW3DRenderCopy + 10;
-            uint w3dFill1bAddr = Signatures.MatchShroudW3DRenderCopy + 19;
-            uint w3dFill2Addr = Signatures.MatchShroudW3DRenderCopy + 28;
+            uint w3dFill1Addr = Signatures.MatchShroudW3DRenderCopy + (uint)(isW3dV2 ? 8 : 10);
+            uint w3dFill1bAddr = Signatures.MatchShroudW3DRenderCopy + (uint)(isW3dV2 ? 17 : 19);
+            uint w3dFill2Addr = Signatures.MatchShroudW3DRenderCopy + (uint)(isW3dV2 ? 26 : 28);
             uint statusCellAddr = Signatures.MatchShroudGetStatus;
             uint statusWorldAddr = Signatures.MatchShroudGetStatusWorld;
             uint partStatusAddr = Signatures.MatchShroudPartStatus + 26;
@@ -1148,8 +1182,11 @@ namespace ZhCommunityTrainer
             _ammoPatches.Add(new CodePatch("WeaponAmmo_Dec", ammoAddr, BuildJmpPatch(ammoAddr, stubAmmoVa, 8), origAmmo));
             _productionPatches.Add(new CodePatch("Production_Jne", prodAddr, BuildJmpPatch(prodAddr, stubProdVa, 6), origProd));
 
+            byte[] fill1ClearPatch = Signatures.ShroudW3DVariant == 2
+                ? new byte[] { 0x90, 0x90, 0xB1, 0xFF, 0x90 }
+                : new byte[] { 0x90, 0x90, 0xB2, 0xFF, 0x90 };
             _revealPatches.Add(new CodePatch("Shroud_FlatTerrain", flatShroudAddr, new byte[] { 0xEB }, origFlat));
-            _revealPatches.Add(new CodePatch("Shroud_W3DFillClear_1", w3dFill1Addr, new byte[] { 0x90, 0x90, 0xB2, 0xFF, 0x90 }, origW3d1));
+            _revealPatches.Add(new CodePatch("Shroud_W3DFillClear_1", w3dFill1Addr, fill1ClearPatch, origW3d1));
             _revealPatches.Add(new CodePatch("Shroud_W3DFillClear_1b", w3dFill1bAddr, new byte[] { 0x90, 0x90, 0x90, 0x90 }, origW3d1b));
             _revealPatches.Add(new CodePatch("Shroud_W3DFillClear_2", w3dFill2Addr, BuildJmpPatch(w3dFill2Addr, Signatures.MatchShroudW3DRelease, 5), origW3d2));
             _revealPatches.Add(new CodePatch("Shroud_RadarDraw", radarDrawAddr, new byte[] { 0xEB }, origRadarDraw));
@@ -2356,7 +2393,7 @@ namespace ZhCommunityTrainer
         public const string HelpTitle = "Guide & hotkey reference";
         public const string HelpCredit = "Reference  Kayb.S   ·   Author  Mr.chen";
         public const string HelpInfoTitle = "Requirements & usage";
-        public const string HelpInfoHint = "Tested with weekly-2026-12-11";
+        public const string HelpInfoHint = "Tested with weekly-2026-12-11 / 12-18";
         public const string HelpInfoRepoUrl = "https://github.com/TheSuperHackers/GeneralsGameCode";
         public const string HelpSecMain = "Main hotkeys";
         public const string HelpMainHint = "Active when the game has focus";
@@ -2533,7 +2570,7 @@ namespace ZhCommunityTrainer
         public const string HelpTitle = "使用说明与快捷键速查";
         public const string HelpCredit = "参考 Kayb.S  ·  作者 Mr.chen";
         public const string HelpInfoTitle = "运行要求与特性说明";
-        public const string HelpInfoHint = "已测适配 weekly-2026-12-11";
+        public const string HelpInfoHint = "已测适配 weekly-2026-12-11 / 12-18";
         public const string HelpInfoRepoUrl = "https://github.com/TheSuperHackers/GeneralsGameCode";
         public const string HelpSecMain = "主功能快捷键";
         public const string HelpMainHint = "游戏窗口位于前台时响应";

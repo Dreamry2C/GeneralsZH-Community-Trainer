@@ -5,7 +5,7 @@
 A lightweight, standalone green memory trainer tailored for **TheSuperHackers Open-Source Community Edition** `generalszh.exe` ([GeneralsGameCode](https://github.com/TheSuperHackers/GeneralsGameCode)), compatible with Zero Hour and community-edition-powered mods.
 
 > [!IMPORTANT]
-> - **Target Binary**: Supports **TheSuperHackers `generalszh.exe` only**. Tested and verified (15/15 AOB signatures matched) on [`weekly-2026-12-11`](https://github.com/TheSuperHackers/GeneralsGameCode/releases/tag/weekly-2026-12-11), and `weekly-2026-12-04`; **other weekly, older, or future builds may not be compatible** due to code or compiler changes (you can verify beforehand with `--self-test`). Original `Generals.exe` / `game.dat` is **not supported** (the status bar turns red with a warning banner if an original binary is detected).
+> - **Target Binary**: Supports **TheSuperHackers `generalszh.exe` only**. Tested and verified (15/15 AOB signatures matched) on [`weekly-2026-12-18`](https://github.com/TheSuperHackers/GeneralsGameCode/releases/tag/weekly-2026-12-18), [`weekly-2026-12-11`](https://github.com/TheSuperHackers/GeneralsGameCode/releases/tag/weekly-2026-12-11), and `weekly-2026-12-04`; **other weekly, older, or future builds may not be compatible** due to code or compiler changes (you can verify beforehand with `--self-test`). Original `Generals.exe` / `game.dat` is **not supported** (the status bar turns red with a warning banner if an original binary is detected).
 > - **Scope**: **Single-player Campaign / Skirmish only**. Modifying memory in multiplayer will cause CRC desync.
 
 ---
@@ -22,9 +22,9 @@ A lightweight, standalone green memory trainer tailored for **TheSuperHackers Op
 
 ---
 
-## Release Binaries (Current: `v2026-12-11`)
+## Release Binaries (Current: `v2026-12-18`)
 
-Pre-built release executables are generated in `release/` (published under GitHub Release [`v2026-12-11`](https://github.com/Dreamry2C/GeneralsZH-Community-Trainer/releases/tag/v2026-12-11), tested on `weekly-2026-12-11`):
+Pre-built release executables are generated in `release/` (published under GitHub Release [`v2026-12-18`](https://github.com/Dreamry2C/GeneralsZH-Community-Trainer/releases/tag/v2026-12-18), tested on `weekly-2026-12-18` and `weekly-2026-12-11`):
 
 | File | Edition | Description |
 | --- | --- | --- |
