@@ -5,7 +5,7 @@
 A lightweight, standalone green memory trainer tailored for **TheSuperHackers Open-Source Community Edition** `generalszh.exe` ([GeneralsGameCode](https://github.com/TheSuperHackers/GeneralsGameCode)), compatible with Zero Hour and community-edition-powered mods.
 
 > [!IMPORTANT]
-> - **Target Binary**: Supports **TheSuperHackers `generalszh.exe` only**. Tested and verified (15/15 AOB signatures matched) on [`weekly-2026-12-11`](https://github.com/TheSuperHackers/GeneralsGameCode/releases/tag/weekly-2026-12-11) (as well as `weekly-2026-12-04`); **other weekly, older, or future builds may not be compatible** due to code or compiler changes (you can verify beforehand with `--self-test`). Original `Generals.exe` / `game.dat` is **not supported** (the status bar turns red with a warning banner if an original binary is detected).
+> - **Target Binary**: Supports **TheSuperHackers `generalszh.exe` only**. Tested and verified (15/15 AOB signatures matched) on [`weekly-2026-12-11`](https://github.com/TheSuperHackers/GeneralsGameCode/releases/tag/weekly-2026-12-11), and `weekly-2026-12-04`; **other weekly, older, or future builds may not be compatible** due to code or compiler changes (you can verify beforehand with `--self-test`). Original `Generals.exe` / `game.dat` is **not supported** (the status bar turns red with a warning banner if an original binary is detected).
 > - **Scope**: **Single-player Campaign / Skirmish only**. Modifying memory in multiplayer will cause CRC desync.
 
 ---
@@ -13,16 +13,18 @@ A lightweight, standalone green memory trainer tailored for **TheSuperHackers Op
 ## Features
 
 - **Portable Single-File Green Executable**: Built with WinForms (.NET Framework 4.x x86) with zero external runtime dependencies, and **never writes config files or registry keys**.
-- **AOB Auto-Scanning**: Resolves 15 signature patterns dynamically at attach time instead of relying on hardcoded offsets.
+- **AOB checks** — Click AOB in the footer to inspect or copy all 15 checks. Missing, ambiguous and unexpected matches are highlighted alongside the affected features.
 - **Clean Auto-Restore**: Automatically restores patched instructions and fog-of-war shroud (including opaque campaign shroud and 3D/minimap visibility) when toggled off or exiting.
-- **Themes & Audio Cues**: Supports **Dark / Light / System** themes, toggleable sound cues, and an anti-typing lock for single-key shortcuts.
-- **Live Match Telemetry**: Displays live cash, net power, general rank stars, and upgrade points while in a match.
+- **Control availability** — Game actions are dimmed and disabled until the trainer attaches. Global switches and Restore All become available on attachment. Unit and resource controls unlock in a match. Turning off single-key shortcuts also disables their seven buttons.
+- **Appearance and sound** — The trainer starts in dark mode. Click the icon to the left of Help to choose Dark, Light or System. Theme, audio cues and shortcut preferences are available even before the game starts.
+- **Match dashboard** — The top right shows cash, net power, rank and upgrade points. Negative net power is highlighted in red.
+- **Action feedback** — The footer retains the last result until the next action. The help window includes a shortcut reference, the community project link and previews of the three audio cues.
 
 ---
 
 ## Release Binaries (Current: `v2026-12-11`)
 
-Pre-built release executables are generated in `release/` (published under GitHub Release [`v2026-12-11`](https://github.com/Dreamry2C/GeneralsZH-Community-Trainer/releases/tag/v2026-12-11), tested against `weekly-2026-12-11`):
+Pre-built release executables are generated in `release/` (published under GitHub Release [`v2026-12-11`](https://github.com/Dreamry2C/GeneralsZH-Community-Trainer/releases/tag/v2026-12-11), tested on `weekly-2026-12-11`):
 
 | File | Edition | Description |
 | --- | --- | --- |
@@ -49,7 +51,7 @@ Pre-built release executables are generated in `release/` (published under GitHu
 | `Shift+F` / `Shift+S` | Fast Produce / Normal | Instant unit production & tech upgrades / Restore normal speed (respects `Shift+M` scope) |
 | `Shift+M` | Switch Target Scope | Toggles between **Self** and **All** (incl. AI) for `F3`, `F4`, and Fast Produce |
 
-### Single-Key Shortcuts (Toggle off at bottom-right while chatting)
+### Single-Key Shortcuts (Toggle off in the footer while chatting)
 
 | Hotkey | Feature | Category |
 | --- | --- | --- |
@@ -86,7 +88,7 @@ Verify all 15 AOB signatures against a `generalszh.exe` binary without launching
 release\GeneralsZH-Community-Trainer.exe --self-test "C:\path\to\generalszh.exe"
 ```
 
-Outputs `self_test_result.txt` in the executable directory (`Resolved: 15/15 (IsReady=True)` indicates full compatibility).
+Outputs `self_test_result.txt` in the executable directory (`Resolved: 15/15 (IsReady=True)` means all offline checks passed). Check the main window for live attachment status.
 
 ---
 
@@ -94,7 +96,12 @@ Outputs `self_test_result.txt` in the executable directory (`Resolved: 15/15 (Is
 
 ```text
 .
-├── Program.cs         # Single-file C# 5 source (LANG_EN preprocessor switch for English build)
+├── Program.cs         # Game integration, hotkeys, themes and shared controls (C# 5, LANG_EN)
+├── TrainerView.cs     # Main window, dashboard and status bar
+├── TrainerGlyph.cs    # Action icons
+├── Banner.cs          # Vector header
+├── AobDetails.cs      # Compatibility check details
+├── HelpDialog.cs      # Guide, shortcuts and audio previews
 ├── app.ico            # Application icon
 ├── build.bat          # Dual-edition build script (outputs to release\)
 ├── README.md          # Chinese README (primary)
@@ -107,8 +114,8 @@ Outputs `self_test_result.txt` in the executable directory (`Resolved: 15/15 (Is
 
 ## Credits
 
-- Reference: **by Kayb.S**
-- Community Edition Port & UI Redesign: **by Mr.chen**
+- Reference — **Kayb.S**
+- Author — **Mr.chen**
 
 ---
 

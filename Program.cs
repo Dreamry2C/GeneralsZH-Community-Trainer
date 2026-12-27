@@ -275,6 +275,28 @@ namespace ZhCommunityTrainer
         }
     }
 
+    internal enum SignatureId
+    {
+        ThePlayerList,
+        TheInGameUI,
+        TheWritableGlobalData,
+        DozerBuild_F3,
+        WeaponAmmo_F4,
+        Production_ShiftF,
+        Shroud_GetStatus,
+        Shroud_GetStatusWorld,
+        Shroud_FlatTerrain,
+        Shroud_W3DRenderCopy,
+        Shroud_PartObjStatus,
+        Shroud_RadarDraw,
+        Stealth_CalcLook,
+        Stealth_RadarRender,
+        Obj_GetControllingPlayer,
+        Count
+    }
+
+    internal enum SignatureResult { Pending, Missing, Ambiguous, InvalidLayout, Resolved }
+
     internal sealed class SignatureSet
     {
         public uint PtrThePlayerList;
@@ -299,12 +321,19 @@ namespace ZhCommunityTrainer
         public byte TeamProtoOffset;
         public byte ProtoOwnerOffset;
 
-        public int ResolvedCount;
+        public int ResolvedCount { get; private set; }
+        public readonly SignatureResult[] Results = new SignatureResult[(int)SignatureId.Count];
         public List<string> DiagnosticLines = new List<string>();
+
+        public void MarkResolved(SignatureId id)
+        {
+            Results[(int)id] = SignatureResult.Resolved;
+            ResolvedCount++;
+        }
 
         public bool IsReady
         {
-            get { return ResolvedCount == 15; }
+            get { return ResolvedCount == (int)SignatureId.Count; }
         }
     }
 
@@ -468,61 +497,61 @@ namespace ZhCommunityTrainer
         {
             SignatureSet set = new SignatureSet();
 
-            uint hitPlayerList = FindUnique(codeBuf, codeBaseVa, "ThePlayerList", PatThePlayerList, set.DiagnosticLines);
+            uint hitPlayerList = FindUnique(codeBuf, codeBaseVa, SignatureId.ThePlayerList, PatThePlayerList, set);
             if (hitPlayerList != 0)
             {
                 int off = (int)(hitPlayerList - codeBaseVa) + 6;
                 if (off + 4 <= codeBuf.Length)
                 {
                     set.PtrThePlayerList = BitConverter.ToUInt32(codeBuf, off);
-                    set.ResolvedCount++;
+                    set.MarkResolved(SignatureId.ThePlayerList);
                     set.DiagnosticLines.Add(string.Format("  -> PtrThePlayerList = 0x{0:X8}", set.PtrThePlayerList));
                 }
             }
 
-            uint hitInGameUI = FindUnique(codeBuf, codeBaseVa, "TheInGameUI", PatTheInGameUI, set.DiagnosticLines);
+            uint hitInGameUI = FindUnique(codeBuf, codeBaseVa, SignatureId.TheInGameUI, PatTheInGameUI, set);
             if (hitInGameUI != 0)
             {
                 int off = (int)(hitInGameUI - codeBaseVa) + 2;
                 if (off + 4 <= codeBuf.Length)
                 {
                     set.PtrTheInGameUI = BitConverter.ToUInt32(codeBuf, off);
-                    set.ResolvedCount++;
+                    set.MarkResolved(SignatureId.TheInGameUI);
                     set.DiagnosticLines.Add(string.Format("  -> PtrTheInGameUI = 0x{0:X8}", set.PtrTheInGameUI));
                 }
             }
 
-            uint hitGlobalData = FindUnique(codeBuf, codeBaseVa, "TheWritableGlobalData", PatTheWritableGlobalData, set.DiagnosticLines);
+            uint hitGlobalData = FindUnique(codeBuf, codeBaseVa, SignatureId.TheWritableGlobalData, PatTheWritableGlobalData, set);
             if (hitGlobalData != 0)
             {
                 int off = (int)(hitGlobalData - codeBaseVa) + 2;
                 if (off + 4 <= codeBuf.Length)
                 {
                     set.PtrTheWritableGlobalData = BitConverter.ToUInt32(codeBuf, off);
-                    set.ResolvedCount++;
+                    set.MarkResolved(SignatureId.TheWritableGlobalData);
                     set.DiagnosticLines.Add(string.Format("  -> PtrTheWritableGlobalData = 0x{0:X8}", set.PtrTheWritableGlobalData));
                 }
             }
 
-            set.MatchDozerBuild = FindUnique(codeBuf, codeBaseVa, "DozerBuild_F3", PatDozerBuild, set.DiagnosticLines);
-            if (set.MatchDozerBuild != 0) set.ResolvedCount++;
+            set.MatchDozerBuild = FindUnique(codeBuf, codeBaseVa, SignatureId.DozerBuild_F3, PatDozerBuild, set);
+            if (set.MatchDozerBuild != 0) set.MarkResolved(SignatureId.DozerBuild_F3);
 
-            set.MatchWeaponAmmo = FindUnique(codeBuf, codeBaseVa, "WeaponAmmo_F4", PatWeaponAmmo, set.DiagnosticLines);
-            if (set.MatchWeaponAmmo != 0) set.ResolvedCount++;
+            set.MatchWeaponAmmo = FindUnique(codeBuf, codeBaseVa, SignatureId.WeaponAmmo_F4, PatWeaponAmmo, set);
+            if (set.MatchWeaponAmmo != 0) set.MarkResolved(SignatureId.WeaponAmmo_F4);
 
-            set.MatchProduction = FindUnique(codeBuf, codeBaseVa, "Production_ShiftF", PatProduction, set.DiagnosticLines);
-            if (set.MatchProduction != 0) set.ResolvedCount++;
+            set.MatchProduction = FindUnique(codeBuf, codeBaseVa, SignatureId.Production_ShiftF, PatProduction, set);
+            if (set.MatchProduction != 0) set.MarkResolved(SignatureId.Production_ShiftF);
 
-            set.MatchShroudGetStatus = FindUnique(codeBuf, codeBaseVa, "Shroud_GetStatus", PatShroudGetStatus, set.DiagnosticLines);
-            if (set.MatchShroudGetStatus != 0) set.ResolvedCount++;
+            set.MatchShroudGetStatus = FindUnique(codeBuf, codeBaseVa, SignatureId.Shroud_GetStatus, PatShroudGetStatus, set);
+            if (set.MatchShroudGetStatus != 0) set.MarkResolved(SignatureId.Shroud_GetStatus);
 
-            set.MatchShroudGetStatusWorld = FindUnique(codeBuf, codeBaseVa, "Shroud_GetStatusWorld", PatShroudGetStatusWorld, set.DiagnosticLines);
-            if (set.MatchShroudGetStatusWorld != 0) set.ResolvedCount++;
+            set.MatchShroudGetStatusWorld = FindUnique(codeBuf, codeBaseVa, SignatureId.Shroud_GetStatusWorld, PatShroudGetStatusWorld, set);
+            if (set.MatchShroudGetStatusWorld != 0) set.MarkResolved(SignatureId.Shroud_GetStatusWorld);
 
-            set.MatchShroudFlatTerrain = FindUnique(codeBuf, codeBaseVa, "Shroud_FlatTerrain", PatShroudFlatTerrain, set.DiagnosticLines);
-            if (set.MatchShroudFlatTerrain != 0) set.ResolvedCount++;
+            set.MatchShroudFlatTerrain = FindUnique(codeBuf, codeBaseVa, SignatureId.Shroud_FlatTerrain, PatShroudFlatTerrain, set);
+            if (set.MatchShroudFlatTerrain != 0) set.MarkResolved(SignatureId.Shroud_FlatTerrain);
 
-            set.MatchShroudW3DRenderCopy = FindUnique(codeBuf, codeBaseVa, "Shroud_W3DRenderCopy", PatShroudW3DRenderCopy, set.DiagnosticLines);
+            set.MatchShroudW3DRenderCopy = FindUnique(codeBuf, codeBaseVa, SignatureId.Shroud_W3DRenderCopy, PatShroudW3DRenderCopy, set);
             if (set.MatchShroudW3DRenderCopy != 0)
             {
                 int startOff = (int)(set.MatchShroudW3DRenderCopy - codeBaseVa);
@@ -533,26 +562,26 @@ namespace ZhCommunityTrainer
                         codeBuf[i + 3] == 0x8B && codeBuf[i + 4] == 0xCB && codeBuf[i + 5] == 0xE8)
                     {
                         set.MatchShroudW3DRelease = codeBaseVa + (uint)i;
-                        set.ResolvedCount++;
+                        set.MarkResolved(SignatureId.Shroud_W3DRenderCopy);
                         set.DiagnosticLines.Add(string.Format("  -> ShroudRelease = 0x{0:X8}", set.MatchShroudW3DRelease));
                         break;
                     }
                 }
             }
 
-            set.MatchShroudPartStatus = FindUnique(codeBuf, codeBaseVa, "Shroud_PartObjStatus", PatShroudPartStatus, set.DiagnosticLines);
-            if (set.MatchShroudPartStatus != 0) set.ResolvedCount++;
+            set.MatchShroudPartStatus = FindUnique(codeBuf, codeBaseVa, SignatureId.Shroud_PartObjStatus, PatShroudPartStatus, set);
+            if (set.MatchShroudPartStatus != 0) set.MarkResolved(SignatureId.Shroud_PartObjStatus);
 
-            set.MatchShroudRadarDraw = FindUnique(codeBuf, codeBaseVa, "Shroud_RadarDraw", PatShroudRadarDraw, set.DiagnosticLines);
-            if (set.MatchShroudRadarDraw != 0) set.ResolvedCount++;
+            set.MatchShroudRadarDraw = FindUnique(codeBuf, codeBaseVa, SignatureId.Shroud_RadarDraw, PatShroudRadarDraw, set);
+            if (set.MatchShroudRadarDraw != 0) set.MarkResolved(SignatureId.Shroud_RadarDraw);
 
-            set.MatchStealthCalcLook = FindUnique(codeBuf, codeBaseVa, "Stealth_CalcLook", PatStealthCalcLook, set.DiagnosticLines);
-            if (set.MatchStealthCalcLook != 0) set.ResolvedCount++;
+            set.MatchStealthCalcLook = FindUnique(codeBuf, codeBaseVa, SignatureId.Stealth_CalcLook, PatStealthCalcLook, set);
+            if (set.MatchStealthCalcLook != 0) set.MarkResolved(SignatureId.Stealth_CalcLook);
 
-            set.MatchStealthRadarRender = FindUnique(codeBuf, codeBaseVa, "Stealth_RadarRender", PatStealthRadarRender, set.DiagnosticLines);
-            if (set.MatchStealthRadarRender != 0) set.ResolvedCount++;
+            set.MatchStealthRadarRender = FindUnique(codeBuf, codeBaseVa, SignatureId.Stealth_RadarRender, PatStealthRadarRender, set);
+            if (set.MatchStealthRadarRender != 0) set.MarkResolved(SignatureId.Stealth_RadarRender);
 
-            uint hitCtrl = FindUnique(codeBuf, codeBaseVa, "Obj_GetControllingPlayer", PatObjGetControllingPlayer, set.DiagnosticLines);
+            uint hitCtrl = FindUnique(codeBuf, codeBaseVa, SignatureId.Obj_GetControllingPlayer, PatObjGetControllingPlayer, set);
             if (hitCtrl != 0)
             {
                 set.MatchObjGetControllingPlayer = hitCtrl;
@@ -571,7 +600,7 @@ namespace ZhCommunityTrainer
                         set.ObjTeamOffset = objTeamOff;
                         set.TeamProtoOffset = codeBuf[teamOff + 2];
                         set.ProtoOwnerOffset = codeBuf[teamOff + 5];
-                        set.ResolvedCount++;
+                        set.MarkResolved(SignatureId.Obj_GetControllingPlayer);
                         set.DiagnosticLines.Add(string.Format(
                             "  -> ObjTeam=0x{0:X}, TeamProto=0x{1:X}, ProtoOwner=0x{2:X}",
                             set.ObjTeamOffset,
@@ -588,16 +617,19 @@ namespace ZhCommunityTrainer
             return set;
         }
 
-        private static uint FindUnique(byte[] buf, uint baseVa, string label, string pattern, List<string> log)
+        private static uint FindUnique(byte[] buf, uint baseVa, SignatureId label, string pattern, SignatureSet set)
         {
             PatternToken[] toks = AobScanner.ParsePattern(pattern);
             List<uint> hits = AobScanner.ScanBuffer(buf, baseVa, toks, 2);
+            // A unique hit may still fail a required layout or pointer check.
+            set.Results[(int)label] = hits.Count == 0 ? SignatureResult.Missing :
+                hits.Count > 1 ? SignatureResult.Ambiguous : SignatureResult.InvalidLayout;
             if (hits.Count == 1)
             {
-                log.Add(string.Format("[OK] {0}: 0x{1:X8}", label, hits[0]));
+                set.DiagnosticLines.Add(string.Format("[OK] {0}: 0x{1:X8}", label, hits[0]));
                 return hits[0];
             }
-            log.Add(string.Format("[FAIL] {0}: hits={1}", label, hits.Count));
+            set.DiagnosticLines.Add(string.Format("[FAIL] {0}: hits={1}", label, hits.Count));
             return 0;
         }
     }
@@ -607,6 +639,17 @@ namespace ZhCommunityTrainer
         public int AttachedPid { get; private set; }
         public IntPtr ProcessHandle { get; private set; }
         public SignatureSet Signatures { get; private set; }
+        // Keep an unsuccessful scan available to the diagnostics view without
+        // publishing a partial result to the game controls.
+        public SignatureSet LastScan { get; private set; }
+        public bool GlobalSwitchesReady
+        {
+            get
+            {
+                return IsAttached && _fastBuildPatches.Count > 0 && _ammoPatches.Count > 0 &&
+                    _productionPatches.Count > 0 && _revealPatches.Count > 0 && _revealStealthPatches.Count > 0;
+            }
+        }
 
         public const uint DefaultGrantMoney = 200000000u;
 
@@ -737,6 +780,7 @@ namespace ZhCommunityTrainer
                 Detach(false);
             }
 
+            LastScan = null;
             Process[] candidates = null;
             try
             {
@@ -819,6 +863,7 @@ namespace ZhCommunityTrainer
 
                     byte[] codeBuf = ReadMemoryChunked(hProc, textVa, textSize);
                     SignatureSet sigs = SignatureDefinitions.ResolveFromBuffer(codeBuf, textVa);
+                    LastScan = sigs;
                     if (!sigs.IsReady)
                     {
                         NativeMethods.CloseHandle(hProc);
@@ -837,6 +882,14 @@ namespace ZhCommunityTrainer
                 }
                 catch
                 {
+                    // If initialization threw after assigning the connection,
+                    // the handle closed below must not look attached on the next tick.
+                    if (ProcessHandle == hProc)
+                    {
+                        AttachedPid = 0;
+                        ProcessHandle = IntPtr.Zero;
+                        Signatures = null;
+                    }
                     NativeMethods.CloseHandle(hProc);
                     AttachFailure = AttachFailureReason.IncompatibleZhExe;
                     DetectedUnsupportedExe = "generalszh.exe";
@@ -1173,6 +1226,7 @@ namespace ZhCommunityTrainer
             }
             AttachedPid = 0;
             Signatures = null;
+            LastScan = null;
         }
 
         public void RestoreAll(bool clearLocksOnly)
@@ -1768,17 +1822,17 @@ namespace ZhCommunityTrainer
     {
         private struct ToneSegment
         {
+            public int StartMs;
             public double FreqHz;
             public int DurationMs;
             public double Amplitude;
-            public double Decay;
 
-            public ToneSegment(double freqHz, int durationMs, double amplitude, double decay)
+            public ToneSegment(int startMs, double freqHz, int durationMs, double amplitude)
             {
+                StartMs = startMs;
                 FreqHz = freqHz;
                 DurationMs = durationMs;
                 Amplitude = amplitude;
-                Decay = decay;
             }
         }
 
@@ -1799,19 +1853,25 @@ namespace ZhCommunityTrainer
             {
                 TryLoadSystemChime(out _enableStream, out _enablePlayer);
 
+                // Let the notes ring together, descending to the original chime's F3.
                 InitPlayer(
                     new ToneSegment[]
                     {
-                        new ToneSegment(784.0, 65, 0.36, 6.0),
-                        new ToneSegment(523.25, 125, 0.36, 5.5)
+                        new ToneSegment(0, 523.25, 300, 0.095),
+                        new ToneSegment(92, 261.63, 420, 0.185),
+                        new ToneSegment(188, 174.61, 560, 0.285)
                     },
                     out _disableStream,
                     out _disablePlayer);
 
+                // Two muted taps distinguish a warning even at low volume.
                 InitPlayer(
                     new ToneSegment[]
                     {
-                        new ToneSegment(280.0, 85, 0.28, 7.0)
+                        new ToneSegment(0, 349.23, 145, 0.225),
+                        new ToneSegment(0, 174.61, 165, 0.115),
+                        new ToneSegment(148, 349.23, 205, 0.200),
+                        new ToneSegment(148, 174.61, 230, 0.105)
                     },
                     out _warnStream,
                     out _warnPlayer);
@@ -1875,7 +1935,8 @@ namespace ZhCommunityTrainer
             int totalSamples = 0;
             for (int i = 0; i < segments.Length; i++)
             {
-                totalSamples += (sampleRate * segments[i].DurationMs) / 1000;
+                totalSamples = Math.Max(totalSamples,
+                    sampleRate * (segments[i].StartMs + segments[i].DurationMs) / 1000);
             }
 
             int dataBytes = totalSamples * 2;
@@ -1898,44 +1959,28 @@ namespace ZhCommunityTrainer
                 bw.Write(Encoding.ASCII.GetBytes("data"));
                 bw.Write(dataBytes);
 
-                int fadeInSamples = (sampleRate * 4) / 1000;
-                int fadeOutSamples = (sampleRate * 6) / 1000;
-
-                for (int i = 0; i < segments.Length; i++)
+                double[] mix = new double[totalSamples];
+                foreach (ToneSegment seg in segments)
                 {
-                    ToneSegment seg = segments[i];
+                    int start = sampleRate * seg.StartMs / 1000;
                     int count = (sampleRate * seg.DurationMs) / 1000;
+                    int attack = Math.Min(sampleRate / 40, count / 10);
+                    int release = count / 5;
                     for (int n = 0; n < count; n++)
                     {
-                        short sampleValue = 0;
-                        if (seg.FreqHz > 0.0 && seg.Amplitude > 0.0)
-                        {
-                            double t = (double)n / sampleRate;
-                            double progress = (double)n / Math.Max(1, count);
-                            double env = Math.Exp(-seg.Decay * progress);
-                            if (n < fadeInSamples)
-                            {
-                                env *= (double)n / fadeInSamples;
-                            }
-                            if (count - n < fadeOutSamples)
-                            {
-                                env *= (double)(count - n) / fadeOutSamples;
-                            }
+                        double phase = 2.0 * Math.PI * seg.FreqHz * n / sampleRate;
+                        double env = Math.Exp(-3.8 * Math.Max(0, n - attack) / count);
+                        if (n < attack)
+                            env *= 0.5 - 0.5 * Math.Cos(Math.PI * n / attack);
+                        if (n >= count - release)
+                            env *= 0.5 - 0.5 * Math.Cos(Math.PI * (count - 1 - n) / release);
 
-                            double twoPiFt = 2.0 * Math.PI * seg.FreqHz * t;
-                            double wave = Math.Sin(twoPiFt)
-                                + 0.18 * Math.Sin(2.0 * twoPiFt)
-                                + 0.06 * Math.Sin(3.0 * twoPiFt);
-                            wave /= 1.24;
-
-                            double scaled = wave * seg.Amplitude * env * 32767.0;
-                            if (scaled > 32767.0) scaled = 32767.0;
-                            if (scaled < -32768.0) scaled = -32768.0;
-                            sampleValue = (short)scaled;
-                        }
-                        bw.Write(sampleValue);
+                        double tone = Math.Sin(phase) + 0.045 * env * Math.Sin(2.0 * phase);
+                        mix[start + n] += tone * env * seg.Amplitude;
                     }
                 }
+                foreach (double sample in mix)
+                    bw.Write((short)(32767.0 * Math.Max(-1.0, Math.Min(1.0, sample))));
             }
 
             return wav;
@@ -2029,7 +2074,6 @@ namespace ZhCommunityTrainer
         public Color WinBorder;
         public Color Titlebar;
         public Color Surface;
-        public Color ModuleHeader;
         public Color Surface2;
         public Color SurfaceHover;
         public Color Border;
@@ -2069,9 +2113,6 @@ namespace ZhCommunityTrainer
         public Color SwitchKnob;
 
         public Color SegBg;
-        public Color TopGradStart;
-        public Color TopGradMid;
-        public Color TopGradEnd;
 
         public static bool SystemPrefersLight()
         {
@@ -2106,53 +2147,49 @@ namespace ZhCommunityTrainer
         {
             ThemePalette p = new ThemePalette();
             p.IsDark = true;
-            p.WinBg = Color.FromArgb(10, 14, 22);
-            p.WinBorder = Color.FromArgb(52, 65, 86);
-            p.Titlebar = Color.FromArgb(15, 21, 32);
-            p.Surface = Color.FromArgb(20, 28, 40);
-            p.ModuleHeader = Color.FromArgb(24, 34, 49);
-            p.Surface2 = Color.FromArgb(27, 38, 54);
-            p.SurfaceHover = Color.FromArgb(36, 50, 71);
-            p.Border = Color.FromArgb(42, 54, 72);
-            p.BorderStrong = Color.FromArgb(62, 78, 102);
-            p.Text = Color.FromArgb(241, 245, 249);
-            p.TextMuted = Color.FromArgb(148, 163, 184);
-            p.TextDim = Color.FromArgb(124, 140, 163);
-            p.KeyBg = Color.FromArgb(11, 16, 24);
-            p.KeyBorder = Color.FromArgb(68, 82, 104);
+            p.WinBg = Color.FromArgb(17, 19, 22);
+            p.WinBorder = Color.FromArgb(67, 71, 76);
+            p.Titlebar = Color.FromArgb(25, 28, 32);
+            p.Surface = Color.FromArgb(27, 30, 34);
+            p.Surface2 = Color.FromArgb(36, 40, 45);
+            p.SurfaceHover = Color.FromArgb(45, 50, 56);
+            p.Border = Color.FromArgb(51, 54, 59);
+            p.BorderStrong = Color.FromArgb(66, 71, 77);
+            p.Text = Color.FromArgb(241, 242, 244);
+            p.TextMuted = Color.FromArgb(169, 175, 184);
+            p.TextDim = Color.FromArgb(152, 159, 169);
+            p.KeyBg = Color.FromArgb(24, 27, 31);
+            p.KeyBorder = Color.FromArgb(67, 71, 78);
 
-            p.AccentBlue = Color.FromArgb(56, 189, 248);
-            p.AccentAmber = Color.FromArgb(245, 158, 11);
-            p.AccentEmerald = Color.FromArgb(16, 185, 129);
+            p.AccentBlue = Color.FromArgb(119, 185, 255);
+            p.AccentAmber = Color.FromArgb(255, 188, 84);
+            p.AccentEmerald = Color.FromArgb(96, 209, 160);
 
-            p.BlueBg = Color.FromArgb(21, 44, 66);
-            p.BlueBgHover = Color.FromArgb(27, 58, 86);
-            p.BlueBorder = Color.FromArgb(46, 114, 158);
-            p.BlueText = Color.FromArgb(125, 211, 252);
+            p.BlueBg = Color.FromArgb(38, 52, 67);
+            p.BlueBgHover = Color.FromArgb(43, 66, 89);
+            p.BlueBorder = Color.FromArgb(65, 95, 125);
+            p.BlueText = Color.FromArgb(124, 190, 255);
 
-            p.RedBg = Color.FromArgb(52, 24, 38);
-            p.RedBgHover = Color.FromArgb(68, 30, 48);
-            p.RedBorder = Color.FromArgb(142, 52, 76);
-            p.RedText = Color.FromArgb(253, 164, 175);
+            p.RedBg = Color.FromArgb(56, 40, 43);
+            p.RedBgHover = Color.FromArgb(72, 48, 53);
+            p.RedBorder = Color.FromArgb(113, 68, 72);
+            p.RedText = Color.FromArgb(255, 136, 129);
 
-            p.GoldText = Color.FromArgb(252, 211, 77);
+            p.GoldText = Color.FromArgb(255, 189, 84);
 
-            p.GreenBg = Color.FromArgb(18, 48, 44);
-            p.GreenBorder = Color.FromArgb(32, 110, 86);
-            p.GreenText = Color.FromArgb(110, 231, 183);
+            p.GreenBg = Color.FromArgb(23, 53, 44);
+            p.GreenBorder = Color.FromArgb(52, 100, 81);
+            p.GreenText = Color.FromArgb(100, 214, 165);
 
-            p.AmberBg = Color.FromArgb(52, 40, 20);
-            p.AmberBorder = Color.FromArgb(132, 94, 28);
-            p.AmberText = Color.FromArgb(252, 211, 77);
+            p.AmberBg = Color.FromArgb(57, 46, 31);
+            p.AmberBorder = Color.FromArgb(119, 87, 47);
+            p.AmberText = Color.FromArgb(255, 191, 90);
 
-            p.SwitchOff = Color.FromArgb(44, 56, 75);
-            p.SwitchOn = Color.FromArgb(14, 165, 233);
-            p.SwitchKnob = Color.FromArgb(248, 250, 252);
+            p.SwitchOff = Color.FromArgb(72, 79, 88);
+            p.SwitchOn = Color.FromArgb(255, 185, 71);
+            p.SwitchKnob = Color.FromArgb(255, 255, 255);
 
-            p.SegBg = Color.FromArgb(12, 18, 27);
-            p.TopGradStart = Color.FromArgb(56, 189, 248);
-            p.TopGradMid = Color.FromArgb(14, 165, 233);
-            p.TopGradEnd = Color.FromArgb(245, 158, 11);
+            p.SegBg = Color.FromArgb(17, 19, 22);
             return p;
         }
 
@@ -2160,53 +2197,49 @@ namespace ZhCommunityTrainer
         {
             ThemePalette p = new ThemePalette();
             p.IsDark = false;
-            p.WinBg = Color.FromArgb(233, 239, 246);
-            p.WinBorder = Color.FromArgb(198, 208, 222);
-            p.Titlebar = Color.FromArgb(255, 255, 255);
+            p.WinBg = Color.FromArgb(236, 238, 240);
+            p.WinBorder = Color.FromArgb(194, 198, 205);
+            p.Titlebar = Color.FromArgb(249, 250, 251);
             p.Surface = Color.FromArgb(255, 255, 255);
-            p.ModuleHeader = Color.FromArgb(246, 248, 252);
-            p.Surface2 = Color.FromArgb(241, 245, 250);
-            p.SurfaceHover = Color.FromArgb(230, 239, 250);
-            p.Border = Color.FromArgb(218, 225, 234);
-            p.BorderStrong = Color.FromArgb(196, 206, 220);
-            p.Text = Color.FromArgb(15, 23, 42);
-            p.TextMuted = Color.FromArgb(71, 85, 105);
-            p.TextDim = Color.FromArgb(100, 116, 139);
-            p.KeyBg = Color.FromArgb(241, 245, 249);
-            p.KeyBorder = Color.FromArgb(196, 206, 220);
+            p.Surface2 = Color.FromArgb(244, 246, 248);
+            p.SurfaceHover = Color.FromArgb(233, 236, 239);
+            p.Border = Color.FromArgb(217, 221, 225);
+            p.BorderStrong = Color.FromArgb(201, 207, 214);
+            p.Text = Color.FromArgb(25, 29, 35);
+            p.TextMuted = Color.FromArgb(83, 92, 104);
+            p.TextDim = Color.FromArgb(101, 110, 121);
+            p.KeyBg = Color.FromArgb(255, 255, 255);
+            p.KeyBorder = Color.FromArgb(203, 208, 215);
 
-            p.AccentBlue = Color.FromArgb(37, 99, 235);
-            p.AccentAmber = Color.FromArgb(217, 119, 6);
-            p.AccentEmerald = Color.FromArgb(5, 150, 105);
+            p.AccentBlue = Color.FromArgb(36, 110, 186);
+            p.AccentAmber = Color.FromArgb(172, 96, 5);
+            p.AccentEmerald = Color.FromArgb(22, 132, 89);
 
-            p.BlueBg = Color.FromArgb(239, 246, 255);
-            p.BlueBgHover = Color.FromArgb(219, 234, 254);
-            p.BlueBorder = Color.FromArgb(164, 198, 246);
-            p.BlueText = Color.FromArgb(29, 78, 216);
+            p.BlueBg = Color.FromArgb(231, 242, 255);
+            p.BlueBgHover = Color.FromArgb(220, 235, 255);
+            p.BlueBorder = Color.FromArgb(162, 199, 239);
+            p.BlueText = Color.FromArgb(33, 104, 176);
 
-            p.RedBg = Color.FromArgb(255, 241, 242);
-            p.RedBgHover = Color.FromArgb(255, 228, 230);
-            p.RedBorder = Color.FromArgb(245, 178, 192);
-            p.RedText = Color.FromArgb(190, 18, 60);
+            p.RedBg = Color.FromArgb(255, 241, 241);
+            p.RedBgHover = Color.FromArgb(255, 230, 230);
+            p.RedBorder = Color.FromArgb(234, 180, 180);
+            p.RedText = Color.FromArgb(187, 60, 58);
 
-            p.GoldText = Color.FromArgb(180, 83, 9);
+            p.GoldText = Color.FromArgb(166, 92, 3);
 
-            p.GreenBg = Color.FromArgb(236, 253, 245);
-            p.GreenBorder = Color.FromArgb(156, 224, 196);
-            p.GreenText = Color.FromArgb(4, 120, 87);
+            p.GreenBg = Color.FromArgb(227, 249, 238);
+            p.GreenBorder = Color.FromArgb(162, 220, 195);
+            p.GreenText = Color.FromArgb(20, 124, 84);
 
-            p.AmberBg = Color.FromArgb(255, 251, 235);
-            p.AmberBorder = Color.FromArgb(244, 206, 132);
-            p.AmberText = Color.FromArgb(180, 83, 9);
+            p.AmberBg = Color.FromArgb(255, 242, 218);
+            p.AmberBorder = Color.FromArgb(229, 190, 129);
+            p.AmberText = Color.FromArgb(152, 87, 5);
 
-            p.SwitchOff = Color.FromArgb(203, 213, 225);
-            p.SwitchOn = Color.FromArgb(37, 99, 235);
+            p.SwitchOff = Color.FromArgb(194, 199, 206);
+            p.SwitchOn = Color.FromArgb(237, 161, 43);
             p.SwitchKnob = Color.FromArgb(255, 255, 255);
 
-            p.SegBg = Color.FromArgb(226, 232, 240);
-            p.TopGradStart = Color.FromArgb(37, 99, 235);
-            p.TopGradMid = Color.FromArgb(14, 165, 233);
-            p.TopGradEnd = Color.FromArgb(14, 165, 233);
+            p.SegBg = Color.FromArgb(233, 236, 239);
             return p;
         }
     }
@@ -2216,7 +2249,7 @@ namespace ZhCommunityTrainer
 #if LANG_EN
         public const string UiFontName = "Segoe UI";
         public const string MainWindowTitle = "Zero Hour · Community Trainer";
-        public const string DefaultFooterMsg = "Single-player Campaign / Skirmish only (Online causes CRC mismatch)";
+        public const string DefaultFooterMsg = "Hotkeys work while the game is in the foreground.";
 
         public static readonly string[] ThemeItems = new string[] { "Dark", "Light", "System" };
         public static readonly string[] ScopeItems = new string[] { "Self", "All" };
@@ -2239,20 +2272,13 @@ namespace ZhCommunityTrainer
         public const string ChipFastRankDesc = "3-Star on next kill";
 
         public const string CardGenTitle = "General & Resources";
-        public const string CardGenRightHint = "Active In Match";
         public const string F5Title = "General All-in-One";
-        public const string SubResTitle = "Resources";
-        public const string SubResRight = "Cash / Power";
         public const string BtnAddMoneyTitle = "Cash +200M";
-        public const string BtnAddMoneyTag = "Once";
         public const string BtnInfPowerTitle = "Inf. Power";
-        public const string SubRankTitle = "General";
-        public const string SubRankRight = "Rank / Pts";
         public const string BtnFiveStarTitle = "5-Star General";
         public const string BtnGenPtsTitle = "Gen Points +25";
 
         public const string CardGlobalTitle = "Global Toggles";
-        public const string CardGlobalRightHint = "Toggle · Auto Restore";
         public const string ScopeLabel = "Target";
         public const string ScopeSelfMsg = "Shift+M Target: Self Only (for F3 / F4 / Fast Produce)";
         public const string ScopeAllMsg = "Shift+M Target: All Players (incl. AI; F6/F7 are local only)";
@@ -2274,29 +2300,20 @@ namespace ZhCommunityTrainer
         public const string ChkSound = "Audio Cues";
         public const string ChkSoundOn = "Enabled audio feedback";
         public const string ChkSoundOff = "Muted audio feedback";
-        public const string BtnRestoreAll = "Restore All Patches";
+        public const string BtnRestoreAll = "Restore All";
         public const string MsgRestoreNeedAttach = "generalszh.exe not attached; nothing to restore.";
         public const string MsgRestoredAll = "Restored all memory patches and locks.";
-        public const string BottomRightReadyFmt = "v2026-12-11 · AOB {0}/15 Ready";
-        public const string BottomRightWaiting = "v2026-12-11 · AOB Waiting";
 
-        public const string StatusAttachedMatch = "Attached generalszh.exe · In Match";
-        public const string StatusAttachedMenu = "Attached generalszh.exe · In Menu";
-        public const string StatusOrigExeFmt = "Original {0} detected · Unsupported";
-        public const string StatusIncompatZh = "generalszh.exe detected · Incompatible";
-        public const string StatusWaiting = "Waiting for generalszh.exe...";
         public const string PillRankLabel = "Rank";
-        public const string PillRankValFmt = "{0} · {1} pts";
         public const string PillPowerLabel = "Power";
-        public const string PillPowerLocked = "+9999 (Locked)";
         public const string PillMoneyLabel = "Cash";
 
-        public const string HintAttachedMenu = "Enter Campaign / Skirmish to show live cash, power & rank";
+        public const string OfflineNotice = "Campaign / Skirmish only. Online play causes CRC desync.";
+        public const string HintAttachedMatch = "Attached to TheSuperHackers generalszh.exe. Hotkeys are active when the game has focus.";
+        public const string HintAttachedMenu = "Start a campaign or skirmish to see live resources in the top right.";
         public const string HintOrigExe = "Only supports TheSuperHackers generalszh.exe (not original)";
-        public const string HintIncompatZh = "AOB mismatch; use TheSuperHackers Community Edition";
         public const string HintWaiting = "Requires TheSuperHackers generalszh.exe; hotkeys auto-unlock";
 
-        public const string MsgSubDisabledClick = "Single-key shortcuts disabled (re-enable at bottom-right).";
         public const string MsgF3On = "F3 Fast Build: Enabled";
         public const string MsgF3Off = "F3 Fast Build: Disabled & restored";
         public const string MsgF3Fail = "F3 Fast Build failed: game not attached.";
@@ -2336,35 +2353,50 @@ namespace ZhCommunityTrainer
         public const string MsgGenPtsFailAttach = ". Gen Points +25 failed: generalszh.exe not attached.";
         public const string MsgGenPtsOk = ". Added 25 General Upgrade Points";
 
-        public const string HelpTitle = "Guide & Hotkey Reference";
-        public const string HelpCredit = "Reference by Kayb.S  ·  Community ed. by Mr.chen";
-        public const string HelpInfoTitle = "Requirements & Notes (Tested: weekly-2026-12-11)";
-        public const string HelpInfoTargetPrefix = "• Target: ";
-        public const string HelpInfoTargetBody = "TheSuperHackers generalszh.exe (Original Generals.exe unsupported).";
+        public const string HelpTitle = "Guide & hotkey reference";
+        public const string HelpCredit = "Reference  Kayb.S   ·   Author  Mr.chen";
+        public const string HelpInfoTitle = "Requirements & usage";
+        public const string HelpInfoHint = "Tested with weekly-2026-12-11";
         public const string HelpInfoRepoUrl = "https://github.com/TheSuperHackers/GeneralsGameCode";
-        public const string HelpInfoLine2 = "• Design: AOB auto-scan, standalone green exe, zero runtime dependencies.";
-        public const string HelpInfoLine3 = "• Scope: Single-player Campaign / Skirmish only; online play triggers CRC desync.";
-        public const string HelpInfoLine4 = "• Usage: Click or box-select units (no double-click); exit auto-restores patches & fog.";
-        public const string HelpSecMain = "Main Hotkeys (Active when game window is focused)";
-        public const string HelpSecSub = "Single-Key Shortcuts (Toggle off at bottom-right while chatting)";
-        public const string HelpSecSound = "Audio Cue Guide";
-        public const string HelpBtnOk = "Got It";
+        public const string HelpSecMain = "Main hotkeys";
+        public const string HelpMainHint = "Active when the game has focus";
+        public const string HelpSecSub = "Single-key shortcuts";
+        public const string HelpSubHint = "Turn off single keys while typing";
+        public const string HelpSecSound = "Audio cues";
+        public const string HelpSoundHint = "Click a sound to preview it";
+        public const string HelpBtnOk = "Got it";
+        public const string HelpCopyAll = "Copy guide";
+        public const string HelpCopied = "Copied";
+        public const string HelpCopyFailed = "Copy failed";
+        public const string HelpLinkFailed = "Unable to open your browser. Copy the link into the address bar.";
         public const string MenuCopy = "Copy (Ctrl+C)";
-        public const string MenuSelectAll = "Select All (Ctrl+A)";
+        public const string MenuSelectAll = "Select all (Ctrl+A)";
+
+        public static string[,] GetHelpInfoRows()
+        {
+            return new string[,]
+            {
+                { "Target", "TheSuperHackers generalszh.exe only. Original Generals.exe is unsupported." },
+                { "Project", HelpInfoRepoUrl },
+                { "Setup", "Portable EXE. Click AOB in the status bar to check all 15 signatures." },
+                { "Scope", "Offline campaigns and skirmishes only. Multiplayer will desync." },
+                { "Usage", "Click or drag to select targets. Exit to restore patches and fog of war." }
+            };
+        }
 
         public static string[,] GetHelpMainRows()
         {
             return new string[,]
             {
-                { "F1", "Boost Selected (God Mode + Inf. Ammo + 3-Star Kill)" },
-                { "F2", "Weaken Selected (Set target HP to 1 & remove God Mode)" },
-                { "F3", "Toggle Fast Build (Instant & full-HP buildings)" },
-                { "F4", "Toggle Infinite Ammo (No weapon ammo consumption)" },
-                { "F5", "General Boost (+200M Cash + Inf. Power + 5-Star + 25 Pts)" },
-                { "F6", "Toggle Reveal Map (Anytime in/before match, local only)" },
-                { "F7", "Toggle Reveal Stealth (Show enemy stealth units on map & radar)" },
-                { "Shift+F / S", "Enable Fast Produce (Units & tech) / Restore normal" },
-                { "Shift+M", "Switch Target Scope (Self / All for F3, F4 & Fast Produce)" }
+                { "F1", F1Title, "Full HP, invincibility, infinite ammo and 3 stars on next kill" },
+                { "F2", F2Title, "Remove invincibility and reduce HP to 1" },
+                { "F3", RowF3Title, "Complete buildings instantly at full HP" },
+                { "F4", RowF4Title, "Fire without consuming ammunition" },
+                { "F5", F5Title, "+200M cash, infinite power, max XP and +25 points" },
+                { "F6", RowF6Title, "Toggle fog of war on your screen, even before a match" },
+                { "F7", RowF7Title, "Show hidden enemies on the map and minimap locally" },
+                { "Shift+F / S", RowProdTitle, "F for instant training and research, S for normal speed" },
+                { "Shift+M", "Target scope", "Self or all players for F3, F4 and fast production" }
             };
         }
 
@@ -2372,13 +2404,13 @@ namespace ZhCommunityTrainer
         {
             return new string[,]
             {
-                { "[", "God Mode", "Unit" },
-                { "\\", "Infinite Ammo", "Unit" },
-                { "P", "3-Star on Next Kill", "Unit" },
+                { "[", "Full HP and invincibility", "Unit" },
+                { "\\", "Infinite ammo", "Unit" },
+                { "P", "3 stars on next kill", "Unit" },
                 { ";", "Cash +200M", "Resource" },
-                { "'", "Lock Infinite Power", "Resource" },
-                { ",", "5-Star General", "Rank" },
-                { ".", "+25 General Upgrade Points", "Rank" }
+                { "'", "Toggle infinite power", "Resource" },
+                { ",", "Max XP for 5 stars", "Rank" },
+                { ".", "+25 general upgrade points", "Rank" }
             };
         }
 
@@ -2386,19 +2418,19 @@ namespace ZhCommunityTrainer
         {
             return new string[,]
             {
-                { "Confirm Tone", "Enable / boost / cash" },
-                { "Downward Chime", "Disable / clear / restore" },
-                { "Low Alert", "No selection / not in match" }
+                { "Confirm", "Enable or boost" },
+                { "Restore", "Disable, clear or restore" },
+                { "Alert", "No target or no match" }
             };
         }
 #else
         public const string UiFontName = "Microsoft YaHei UI";
         public const string MainWindowTitle = "绝命时刻 · 社区版修改器";
-        public const string DefaultFooterMsg = "提示：仅限单人战役 / 遭遇战（联机将触发 CRC 不同步）";
+        public const string DefaultFooterMsg = "游戏窗口位于前台时，快捷键生效。";
 
         public static readonly string[] ThemeItems = new string[] { "暗色", "亮色", "跟随系统" };
         public static readonly string[] ScopeItems = new string[] { "仅自己", "全局" };
-        public static readonly string[] GenComboTags = new string[] { "+2亿金钱", "无限电力", "五星上将", "+25点数" };
+        public static readonly string[] GenComboTags = new string[] { "金钱 +2 亿", "无限电力", "五星上将", "点数 +25" };
 
         public const string CardUnitTitle = "单位修改";
         public const string CardUnitSub = "左键选中 / 框选";
@@ -2407,9 +2439,9 @@ namespace ZhCommunityTrainer
         public const string MsgClearedTracked = "已清空单选强化追踪列表。";
 
         public const string F1Title = "单位强化";
-        public const string F1Sub = "无敌 · 弹药 · 升三星";
+        public const string F1Sub = "无敌满血 · 无限弹药 · 快速三星";
         public const string F2Title = "单位弱化";
-        public const string F2Sub = "选中目标降至 1 血";
+        public const string F2Sub = "目标生命值降至 1";
 
         public const string ChipGodMode = "无敌满血";
         public const string ChipInfAmmo = "无限弹药";
@@ -2417,34 +2449,27 @@ namespace ZhCommunityTrainer
         public const string ChipFastRankDesc = "下次击杀升三星";
 
         public const string CardGenTitle = "将军与资源";
-        public const string CardGenRightHint = "进入局内后生效";
         public const string F5Title = "将军一键强化";
-        public const string SubResTitle = "资源";
-        public const string SubResRight = "金钱 / 电力";
-        public const string BtnAddMoneyTitle = "金钱 +2亿";
-        public const string BtnAddMoneyTag = "单次";
+        public const string BtnAddMoneyTitle = "金钱 +2 亿";
         public const string BtnInfPowerTitle = "无限电力";
-        public const string SubRankTitle = "军衔";
-        public const string SubRankRight = "上将 / 点数";
         public const string BtnFiveStarTitle = "晋级五星上将";
         public const string BtnGenPtsTitle = "将军点数 +25";
 
         public const string CardGlobalTitle = "全局开关";
-        public const string CardGlobalRightHint = "开启生效 · 关闭还原";
         public const string ScopeLabel = "生效对象";
-        public const string ScopeSelfMsg = "Shift+M 生效对象：仅自己（作用于 F3 / F4 / 快速建造）";
+        public const string ScopeSelfMsg = "Shift+M 生效对象：仅自己（作用于 F3 / F4 / 快速出兵与研发）";
         public const string ScopeAllMsg = "Shift+M 生效对象：全局（含电脑玩家，F6/F7 仅影响本机视野）";
 
-        public const string RowF3Title = "快速建设";
-        public const string RowF3Sub = "建筑秒建且直接满血";
+        public const string RowF3Title = "建筑秒建";
+        public const string RowF3Sub = "建筑立即完工并回满生命值";
         public const string RowF4Title = "弹药不减";
         public const string RowF4Sub = "武器弹药不消耗";
-        public const string RowF6Title = "去战争迷雾";
-        public const string RowF6Sub = "全图视野随时开关";
-        public const string RowF7Title = "显示隐形";
-        public const string RowF7Sub = "敌方隐形单位在地图与小地图显示";
-        public const string RowProdTitle = "快速建造";
-        public const string RowProdSub = "出兵与科技升级秒完成";
+        public const string RowF6Title = "去除战争迷雾";
+        public const string RowF6Sub = "开启全图视野，仅影响本机";
+        public const string RowF7Title = "显示隐形单位";
+        public const string RowF7Sub = "在地图与小地图上显示隐形敌军";
+        public const string RowProdTitle = "快速出兵与研发";
+        public const string RowProdSub = "训练单位和科技升级立即完成";
 
         public const string ChkSubHotkeys = "单键热键 [\\P;',.]";
         public const string ChkSubHotkeysOn = "已启用单键子热键";
@@ -2452,32 +2477,23 @@ namespace ZhCommunityTrainer
         public const string ChkSound = "操作提示音";
         public const string ChkSoundOn = "已启用操作提示音";
         public const string ChkSoundOff = "已关闭操作提示音";
-        public const string BtnRestoreAll = "一键还原全部";
+        public const string BtnRestoreAll = "一键还原";
         public const string MsgRestoreNeedAttach = "尚未附加 generalszh.exe，无需还原。";
         public const string MsgRestoredAll = "已还原全部代码补丁与锁定状态。";
-        public const string BottomRightReadyFmt = "v2026-12-11 · AOB {0}/15 就绪";
-        public const string BottomRightWaiting = "v2026-12-11 · AOB 等待附加";
 
-        public const string StatusAttachedMatch = "已附加 generalszh.exe · 局内就绪";
-        public const string StatusAttachedMenu = "已附加 generalszh.exe · 主菜单中";
-        public const string StatusOrigExeFmt = "检测到原版 {0} · 不支持";
-        public const string StatusIncompatZh = "检测到 generalszh.exe · 版本不兼容";
-        public const string StatusWaiting = "等待 generalszh.exe 启动...";
         public const string PillRankLabel = "军衔";
-        public const string PillRankValFmt = "{0} · {1} 点";
         public const string PillPowerLabel = "电力";
-        public const string PillPowerLocked = "+9999 (锁定)";
         public const string PillMoneyLabel = "金钱";
 
-        public const string HintAttachedMenu = "进入单人战役 / 遭遇战后自动显示金钱、电力与军衔数据";
+        public const string OfflineNotice = "仅限单人战役 / 遭遇战（联机将触发 CRC 不同步）";
+        public const string HintAttachedMatch = "已附加 TheSuperHackers 开源社区版 generalszh.exe，热键已解锁，游戏在前台时生效。";
+        public const string HintAttachedMenu = "已附加 TheSuperHackers 开源社区版 generalszh.exe，热键已解锁。进入对局后显示资源。";
         public const string HintOrigExe = "仅支持 TheSuperHackers 开源社区版 generalszh.exe，请勿使用原版";
-        public const string HintIncompatZh = "特征码未匹配，请确认使用 TheSuperHackers 开源社区版";
         public const string HintWaiting = "需 TheSuperHackers 开源社区版 generalszh.exe，附加后自动解锁热键";
 
-        public const string MsgSubDisabledClick = "已关闭单键子热键（可在右下角重新勾选启用）。";
-        public const string MsgF3On = "F3 快速建设：已开启";
-        public const string MsgF3Off = "F3 快速建设：已关闭并还原";
-        public const string MsgF3Fail = "F3 快速建设操作失败：尚未附加游戏。";
+        public const string MsgF3On = "F3 建筑秒建：已开启";
+        public const string MsgF3Off = "F3 建筑秒建：已关闭并还原";
+        public const string MsgF3Fail = "F3 建筑秒建操作失败：尚未附加游戏。";
         public const string MsgF4On = "F4 弹药不减：已开启";
         public const string MsgF4Off = "F4 弹药不减：已关闭并还原";
         public const string MsgF4Fail = "F4 弹药不减操作失败：尚未附加游戏。";
@@ -2487,9 +2503,9 @@ namespace ZhCommunityTrainer
         public const string MsgF7On = "F7 显示隐形：已开启（地图与小地图显示敌方隐形单位）";
         public const string MsgF7Off = "F7 显示隐形：已关闭并还原";
         public const string MsgF7Fail = "F7 显示隐形操作失败：尚未附加游戏。";
-        public const string MsgProdOn = "Shift+F 快速建造：已开启";
+        public const string MsgProdOn = "Shift+F 快速出兵与研发：已开启";
         public const string MsgProdOff = "Shift+S 正常建造：已恢复";
-        public const string MsgProdFail = "快速建造操作失败：尚未附加游戏。";
+        public const string MsgProdFail = "快速出兵与研发操作失败：尚未附加游戏。";
         public const string MsgSingleFailFmt = "{0} 操作失败：尚未附加 generalszh.exe。";
         public const string MsgSingleOkFmt = "{0} 选中 {1} 个单位已开启{2}";
         public const string MsgSingleNoneFmt = "{0} 当前未选中单位";
@@ -2515,34 +2531,49 @@ namespace ZhCommunityTrainer
         public const string MsgGenPtsOk = ". 已增加 25 将军升级点数";
 
         public const string HelpTitle = "使用说明与快捷键速查";
-        public const string HelpCredit = "参考 by Kayb.S  ·  社区版 by Mr.chen";
-        public const string HelpInfoTitle = "运行要求与特性说明（已测适配 weekly-2026-12-11）";
-        public const string HelpInfoTargetPrefix = "• 适配对象：";
-        public const string HelpInfoTargetBody = "TheSuperHackers 开源社区版 generalszh.exe（不支持原版 Generals.exe）。";
+        public const string HelpCredit = "参考 Kayb.S  ·  作者 Mr.chen";
+        public const string HelpInfoTitle = "运行要求与特性说明";
+        public const string HelpInfoHint = "已测适配 weekly-2026-12-11";
         public const string HelpInfoRepoUrl = "https://github.com/TheSuperHackers/GeneralsGameCode";
-        public const string HelpInfoLine2 = "• 技术特性：基于 AOB 特征码自动定位，单文件绿色运行，无需额外运行库。";
-        public const string HelpInfoLine3 = "• 使用范围：仅限单人战役 / 遭遇战，联机修改内存会触发 CRC 不同步。";
-        public const string HelpInfoLine4 = "• 操作说明：选中强化/弱化无需双击，左键点选/框选后按热键；退出自动还原代码与迷雾。";
-        public const string HelpSecMain = "主功能快捷键（游戏窗口位于前台时响应）";
-        public const string HelpSecSub = "单项微调快捷键（防打字冲突可在主界面右下角关闭）";
+        public const string HelpSecMain = "主功能快捷键";
+        public const string HelpMainHint = "游戏窗口位于前台时响应";
+        public const string HelpSecSub = "单项微调快捷键";
+        public const string HelpSubHint = "打字时可在主界面关闭「单键热键」";
         public const string HelpSecSound = "提示音说明";
+        public const string HelpSoundHint = "点击下方卡片试听";
         public const string HelpBtnOk = "知道了";
+        public const string HelpCopyAll = "复制全部说明";
+        public const string HelpCopied = "已复制";
+        public const string HelpCopyFailed = "复制失败";
+        public const string HelpLinkFailed = "无法打开浏览器，请复制项目地址后手动打开。";
         public const string MenuCopy = "复制 (Ctrl+C)";
         public const string MenuSelectAll = "全选 (Ctrl+A)";
+
+        public static string[,] GetHelpInfoRows()
+        {
+            return new string[,]
+            {
+                { "适配对象", "仅支持 TheSuperHackers 开源社区版 generalszh.exe，不支持原版 Generals.exe。" },
+                { "项目地址", HelpInfoRepoUrl },
+                { "技术特性", "单文件运行，自动定位特征码。点击底栏 AOB 可查看 15 个点位的匹配详情。" },
+                { "使用范围", "仅限单人战役和离线遭遇战，联机使用会导致 CRC 不同步。" },
+                { "操作说明", "左键点选或框选目标即可，无需双击。退出时自动还原补丁和战争迷雾。" }
+            };
+        }
 
         public static string[,] GetHelpMainRows()
         {
             return new string[,]
             {
-                { "F1", "单位强化（无敌满血 + 无限弹药 + 下次击杀直达三星）" },
-                { "F2", "单位弱化（选中目标降至 1 血并取消无敌）" },
-                { "F3", "快速建设开关（建造建筑秒完成且直接满血）" },
-                { "F4", "弹药不减开关（武器弹药不消耗）" },
-                { "F5", "将军强化（+2亿金钱 + 无限电力 + 五星上将 + 25点数）" },
-                { "F6", "去战争迷雾开关（开局前后均可随时开关，仅影响本机视野）" },
-                { "F7", "显示隐形开关（敌方隐形单位在地图与小地图半透明/闪烁显示）" },
-                { "Shift+F / S", "开启快速建造（出兵与科技秒完成） / 恢复正常建造" },
-                { "Shift+M", "切换生效对象（仅自己 / 全局，作用于 F3、F4 与快速建造）" }
+                { "F1", F1Title, "无敌满血、无限弹药，下次击杀升至三星" },
+                { "F2", F2Title, "取消无敌，选中目标的生命值降至 1" },
+                { "F3", RowF3Title, "建筑立即完工并回满生命值" },
+                { "F4", RowF4Title, "武器开火不消耗弹药" },
+                { "F5", F5Title, "金钱 +2 亿、无限电力、五星上将、将军点数 +25" },
+                { "F6", RowF6Title, "开局前后均可切换全图视野，仅影响本机" },
+                { "F7", RowF7Title, "在本机地图和小地图上显示隐形敌军" },
+                { "Shift+F / S", RowProdTitle, "Shift+F 立即完成出兵和研发，Shift+S 恢复正常速度" },
+                { "Shift+M", "切换生效对象", "仅自己或全局（含电脑玩家），作用于 F3、F4 和出兵研发" }
             };
         }
 
@@ -2552,11 +2583,11 @@ namespace ZhCommunityTrainer
             {
                 { "[", "无敌满血", "单位" },
                 { "\\", "无限弹药", "单位" },
-                { "P", "快速升三星", "单位" },
-                { ";", "金钱 +2亿", "资源" },
-                { "'", "无限电力锁定", "资源" },
-                { ",", "晋级五星上将", "军衔" },
-                { ".", "+25 将军升级点数", "军衔" }
+                { "P", "下次击杀升至三星", "单位" },
+                { ";", "金钱 +2 亿", "资源" },
+                { "'", "锁定 / 解锁无限电力", "资源" },
+                { ",", "经验满后造兵或击杀升五星", "军衔" },
+                { ".", "将军点数 +25", "军衔" }
             };
         }
 
@@ -2564,9 +2595,9 @@ namespace ZhCommunityTrainer
         {
             return new string[,]
             {
-                { "系统提示音", "开启功能 / 强化与金钱生效" },
-                { "下行双音", "关闭开关 / 清空 / 一键还原" },
-                { "低音提示", "未选中单位或未进入局内" }
+                { "启用提示音", "开启功能、强化或增加资源" },
+                { "关闭提示音", "关闭功能、清空或一键还原" },
+                { "操作警告音", "未附加、未选中或未进入战局" }
             };
         }
 #endif
@@ -2630,20 +2661,11 @@ namespace ZhCommunityTrainer
             }
         }
 
-        public static void DrawKeyCap(Graphics g, ThemePalette pal, Font font, string text, int x, int y, int minW, int h, out int drawnW)
+        // Match the HTML preview's 44% opacity on owner-drawn disabled controls.
+        public static void DimDisabled(Graphics g, Color background, Rectangle bounds)
         {
-            SizeF sz = g.MeasureString(text, font);
-            drawnW = Math.Max(minW, (int)Math.Ceiling(sz.Width) + 12);
-            Rectangle r = new Rectangle(x, y, drawnW, h);
-            FillRoundRect(g, pal.KeyBg, r, 5);
-            DrawRoundRect(g, pal.KeyBorder, r, 5, 1.0f);
-            using (SolidBrush br = new SolidBrush(pal.Text))
-            {
-                StringFormat sf = new StringFormat();
-                sf.Alignment = StringAlignment.Center;
-                sf.LineAlignment = StringAlignment.Center;
-                g.DrawString(text, font, br, new RectangleF(r.X, r.Y - 0.5f, r.Width, r.Height), sf);
-            }
+            using (SolidBrush veil = new SolidBrush(Color.FromArgb(143, background)))
+                g.FillRectangle(veil, bounds);
         }
 
         public static void DrawSwitch(Graphics g, ThemePalette pal, Rectangle r, bool isOn)
@@ -2666,10 +2688,6 @@ namespace ZhCommunityTrainer
         public string[] Items = new string[0];
         public int SelectedIndex;
         public ThemePalette Palette;
-        public bool AccentActiveAmber;
-        public Color[] CustomActiveBg;
-        public Color[] CustomActiveFg;
-        public Color[] CustomActiveBorder;
         public int DesignWidth;
         public int DesignHeight;
 
@@ -2689,6 +2707,14 @@ namespace ZhCommunityTrainer
         {
             if (UiDraw.PassThroughResizeHitTest(this, ref m)) return;
             base.WndProc(ref m);
+        }
+
+        protected override void OnEnabledChanged(EventArgs e)
+        {
+            base.OnEnabledChanged(e);
+            _hoverIdx = -1;
+            Cursor = Enabled ? Cursors.Hand : Cursors.Default;
+            Invalidate();
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
@@ -2711,8 +2737,8 @@ namespace ZhCommunityTrainer
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
+            if (!Enabled || e.Button != MouseButtons.Left) return;
             base.OnMouseDown(e);
-            if (e.Button != MouseButtons.Left) return;
             int idx = HitTest(e.X);
             if (idx >= 0 && idx < Items.Length && idx != SelectedIndex)
             {
@@ -2757,10 +2783,7 @@ namespace ZhCommunityTrainer
 
             int pad = 2;
             float segW = (dw - pad * 2) / (float)Items.Length;
-            StringFormat sf = new StringFormat();
-            sf.Alignment = StringAlignment.Center;
-            sf.LineAlignment = StringAlignment.Center;
-
+            using (StringFormat sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
             for (int i = 0; i < Items.Length; i++)
             {
                 int sx = pad + (int)Math.Round(i * segW);
@@ -2770,31 +2793,21 @@ namespace ZhCommunityTrainer
                 bool selected = (i == SelectedIndex);
                 if (selected)
                 {
-                    Color bg = (CustomActiveBg != null && i < CustomActiveBg.Length)
-                        ? CustomActiveBg[i]
-                        : (AccentActiveAmber && i == 1 ? Palette.AmberBg : Palette.BlueBgHover);
-                    Color bd = (CustomActiveBorder != null && i < CustomActiveBorder.Length)
-                        ? CustomActiveBorder[i]
-                        : (AccentActiveAmber && i == 1 ? Palette.AmberBorder : Palette.BlueBorder);
-                    UiDraw.FillRoundRect(g, bg, sr, 5);
-                    UiDraw.DrawRoundRect(g, bd, sr, 5, 1.0f);
+                    UiDraw.FillRoundRect(g, Enabled ? Palette.SwitchOn : Palette.SwitchOff, sr, 5);
                 }
-                else if (i == _hoverIdx)
+                else if (Enabled && i == _hoverIdx)
                 {
                     UiDraw.FillRoundRect(g, Palette.SurfaceHover, sr, 5);
                 }
 
-                Color fg = selected
-                    ? ((CustomActiveFg != null && i < CustomActiveFg.Length)
-                        ? CustomActiveFg[i]
-                        : (AccentActiveAmber && i == 1 ? Palette.AmberText : Palette.BlueText))
-                    : Palette.TextDim;
+                Color fg = !selected ? Palette.TextMuted : Enabled ? Color.FromArgb(41, 32, 17) : Palette.Text;
 
                 using (SolidBrush br = new SolidBrush(fg))
                 {
                     g.DrawString(Items[i], Font, br, sr, sf);
                 }
             }
+            if (!Enabled) UiDraw.DimDisabled(g, Palette.WinBg, outer);
             g.Restore(gs);
         }
     }
@@ -2875,39 +2888,16 @@ namespace ZhCommunityTrainer
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
 
-            int boxSz = 15;
-            int by = (dh - boxSz) / 2;
-            Rectangle box = new Rectangle(0, by, boxSz, boxSz);
-
-            if (_checked)
+            if (_hover) UiDraw.FillRoundRect(g, Palette.SurfaceHover, new Rectangle(0, 0, dw, dh), 6);
+            TrainerGlyph.Draw(g, Name, Palette.TextMuted, 6, (dh - 18) / 2, 18);
+            using (SolidBrush br = new SolidBrush(Palette.Text))
+            using (StringFormat sf = new StringFormat())
             {
-                UiDraw.FillRoundRect(g, Palette.SwitchOn, box, 4);
-                using (Pen pen = new Pen(Color.White, 1.8f))
-                {
-                    pen.StartCap = LineCap.Round;
-                    pen.EndCap = LineCap.Round;
-                    pen.LineJoin = LineJoin.Round;
-                    g.DrawLines(pen, new PointF[]
-                    {
-                        new PointF(box.X + 3.5f, box.Y + 7.8f),
-                        new PointF(box.X + 6.3f, box.Y + 10.6f),
-                        new PointF(box.X + 11.5f, box.Y + 4.4f)
-                    });
-                }
-            }
-            else
-            {
-                UiDraw.FillRoundRect(g, _hover ? Palette.SurfaceHover : Palette.KeyBg, box, 4);
-                UiDraw.DrawRoundRect(g, Palette.BorderStrong, box, 4, 1.0f);
-            }
-
-            using (SolidBrush br = new SolidBrush(Palette.TextMuted))
-            {
-                StringFormat sf = new StringFormat();
-                sf.Alignment = StringAlignment.Near;
                 sf.LineAlignment = StringAlignment.Center;
-                g.DrawString(Text, Font, br, new RectangleF(boxSz + 6, 0, dw - boxSz - 6, dh), sf);
+                sf.FormatFlags = StringFormatFlags.NoWrap;
+                g.DrawString(Text, Font, br, new RectangleF(30, 0, dw - 72, dh), sf);
             }
+            UiDraw.DrawSwitch(g, Palette, new Rectangle(dw - 38, (dh - 18) / 2, 32, 18), Checked);
             g.Restore(gs);
         }
     }
@@ -2932,6 +2922,19 @@ namespace ZhCommunityTrainer
         {
             if (UiDraw.PassThroughResizeHitTest(this, ref m)) return;
             base.WndProc(ref m);
+        }
+
+        protected override void OnEnabledChanged(EventArgs e)
+        {
+            base.OnEnabledChanged(e);
+            _hover = _pressed = false;
+            Cursor = Enabled ? Cursors.Hand : Cursors.Default;
+            Invalidate();
+        }
+
+        protected override void OnClick(EventArgs e)
+        {
+            if (Enabled) base.OnClick(e);
         }
 
         protected override void OnMouseEnter(EventArgs e)
@@ -2985,7 +2988,9 @@ namespace ZhCommunityTrainer
             }
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-            PaintHandler(g, Palette, new Rectangle(0, 0, dw, dh), _hover, _pressed);
+            Rectangle bounds = new Rectangle(0, 0, dw, dh);
+            PaintHandler(g, Palette, bounds, Enabled && _hover, Enabled && _pressed);
+            if (!Enabled) UiDraw.DimDisabled(g, Parent is SurfaceBox ? Palette.Surface : Parent.BackColor, bounds);
             g.Restore(gs);
         }
     }
@@ -3037,7 +3042,7 @@ namespace ZhCommunityTrainer
             {
                 PaintOverlay(g, Palette, r);
             }
-            UiDraw.DrawRoundRect(g, UseCardShadowBg ? Palette.BorderStrong : Palette.Border, r, CornerRadius, 1.0f);
+            UiDraw.DrawRoundRect(g, Palette.Border, r, CornerRadius, 1.0f);
             g.Restore(gs);
         }
     }
@@ -3059,380 +3064,19 @@ namespace ZhCommunityTrainer
         }
     }
 
-    internal sealed class HelpDialogForm : Form
-    {
-        private readonly ThemePalette _pal;
-        private readonly Font _fontBold = new Font(UiText.UiFontName, 8.75f, FontStyle.Bold);
-        private readonly Font _fontNorm = new Font(UiText.UiFontName, 8.25f, FontStyle.Regular);
-        private readonly Font _fontMono = new Font("Consolas", 8.25f, FontStyle.Bold);
-        private readonly Font _fontTitle = new Font(UiText.UiFontName, 9.5f, FontStyle.Bold);
-        private readonly Font _fontSmall = new Font(UiText.UiFontName, 7.5f, FontStyle.Regular);
-
-        public HelpDialogForm(ThemePalette pal)
-        {
-            _pal = pal;
-            FormBorderStyle = FormBorderStyle.None;
-            StartPosition = FormStartPosition.CenterParent;
-            ShowInTaskbar = false;
-            AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new Size(556, 758);
-            BackColor = pal.WinBg;
-            KeyPreview = true;
-            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
-
-            KeyDown += delegate(object sender, KeyEventArgs e)
-            {
-                if (e.KeyCode == Keys.Escape) Close();
-            };
-
-            BuildHelpUi();
-        }
-
-        private void BuildHelpUi()
-        {
-            Panel titleBar = new Panel();
-            titleBar.Location = new Point(1, 1);
-            titleBar.Size = new Size(ClientSize.Width - 2, 42);
-            titleBar.BackColor = _pal.Titlebar;
-            titleBar.MouseDown += delegate(object sender, MouseEventArgs e)
-            {
-                if (e.Button == MouseButtons.Left)
-                {
-                    NativeMethods.ReleaseCapture();
-                    NativeMethods.SendMessage(Handle, NativeMethods.WM_NCLBUTTONDOWN, NativeMethods.HTCAPTION, 0);
-                }
-            };
-            titleBar.Paint += delegate(object sender, PaintEventArgs e)
-            {
-                Graphics g = e.Graphics;
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-                using (Pen p = new Pen(_pal.BlueText, 1.5f))
-                {
-                    g.DrawEllipse(p, 14, 14, 14, 14);
-                }
-                using (SolidBrush br = new SolidBrush(_pal.BlueText))
-                {
-                    g.FillEllipse(br, 20, 17, 2, 2);
-                    g.FillRectangle(br, 20, 20, 2, 5);
-                }
-                using (SolidBrush br = new SolidBrush(_pal.Text))
-                {
-                    g.DrawString(UiText.HelpTitle, _fontTitle, br, 34, 12);
-                }
-                using (SolidBrush brCredit = new SolidBrush(_pal.TextMuted))
-                using (StringFormat sf = new StringFormat())
-                {
-                    sf.Alignment = StringAlignment.Far;
-                    g.DrawString(UiText.HelpCredit, _fontNorm, brCredit, titleBar.Width - 46, 13, sf);
-                }
-                using (Pen borderPen = new Pen(_pal.Border))
-                {
-                    g.DrawLine(borderPen, 0, titleBar.Height - 1, titleBar.Width, titleBar.Height - 1);
-                }
-            };
-            Controls.Add(titleBar);
-
-            ActionControl btnX = new ActionControl();
-            btnX.Palette = _pal;
-            btnX.Location = new Point(titleBar.Width - 36, 7);
-            btnX.Size = new Size(28, 28);
-            btnX.PaintHandler = delegate(Graphics g, ThemePalette pal, Rectangle r, bool hover, bool pressed)
-            {
-                if (hover) UiDraw.FillRoundRect(g, pal.RedBg, r, 6);
-                using (Pen pen = new Pen(hover ? pal.RedText : pal.TextMuted, 1.6f))
-                {
-                    g.DrawLine(pen, r.X + 9, r.Y + 9, r.Right - 9, r.Bottom - 9);
-                    g.DrawLine(pen, r.Right - 9, r.Y + 9, r.X + 9, r.Bottom - 9);
-                }
-            };
-            btnX.Click += delegate { Close(); };
-            titleBar.Controls.Add(btnX);
-
-            Panel scroll = new Panel();
-            scroll.Location = new Point(1, 43);
-            scroll.Size = new Size(ClientSize.Width - 2, ClientSize.Height - 94);
-            scroll.BackColor = _pal.WinBg;
-            scroll.AutoScroll = true;
-            Controls.Add(scroll);
-
-            int y = 12;
-            int w = scroll.ClientSize.Width - 28;
-
-            // Section 1: Notice + AOB explanation (selectable & copyable RichTextBox)
-            SurfaceBox infoCard = new SurfaceBox();
-            infoCard.Palette = _pal;
-            infoCard.Location = new Point(14, y);
-            infoCard.Size = new Size(w, 144);
-            infoCard.PaintOverlay = delegate(Graphics g, ThemePalette pal, Rectangle r)
-            {
-                UiDraw.FillRoundRect(g, pal.BlueBg, r, 10);
-                UiDraw.DrawRoundRect(g, pal.BlueBorder, r, 10, 1.0f);
-            };
-            scroll.Controls.Add(infoCard);
-
-            RichTextBox infoBox = new RichTextBox();
-            infoBox.BorderStyle = BorderStyle.None;
-            infoBox.BackColor = _pal.BlueBg;
-            infoBox.ForeColor = _pal.Text;
-            infoBox.Font = _fontNorm;
-            infoBox.ReadOnly = true;
-            infoBox.TabStop = false;
-            infoBox.WordWrap = false;
-            infoBox.DetectUrls = false;
-            infoBox.ScrollBars = RichTextBoxScrollBars.None;
-            infoBox.ShortcutsEnabled = true;
-            infoBox.Cursor = Cursors.IBeam;
-            infoBox.Location = new Point(12, 8);
-            infoBox.Size = new Size(w - 24, 128);
-            infoCard.Controls.Add(infoBox);
-
-            Color redMark = _pal.IsDark ? Color.FromArgb(248, 113, 113) : _pal.RedText;
-            int line1Start = 0;
-            int bodyStart = 0;
-            int urlStart = 0;
-            int restStart = 0;
-
-            MethodInvoker populateInfoBox = delegate
-            {
-                infoBox.Clear();
-                infoBox.AppendText(UiText.HelpInfoTitle + "\n");
-                line1Start = infoBox.TextLength;
-                infoBox.AppendText(UiText.HelpInfoTargetPrefix);
-                bodyStart = infoBox.TextLength;
-                infoBox.AppendText(UiText.HelpInfoTargetBody + "\n");
-                urlStart = infoBox.TextLength;
-                infoBox.AppendText(UiText.HelpInfoRepoUrl + "\n");
-                restStart = infoBox.TextLength;
-                infoBox.AppendText(UiText.HelpInfoLine2 + "\n" + UiText.HelpInfoLine3 + "\n" + UiText.HelpInfoLine4);
-
-                infoBox.Select(0, UiText.HelpInfoTitle.Length);
-                infoBox.SelectionFont = _fontBold;
-                infoBox.SelectionColor = _pal.BlueText;
-
-                infoBox.Select(line1Start, urlStart - line1Start);
-                infoBox.SelectionFont = _fontNorm;
-                infoBox.SelectionColor = redMark;
-
-                infoBox.Select(urlStart, UiText.HelpInfoRepoUrl.Length);
-                infoBox.SelectionFont = new Font(_fontNorm, FontStyle.Underline);
-                infoBox.SelectionColor = _pal.BlueText;
-
-                infoBox.Select(restStart, infoBox.TextLength - restStart);
-                infoBox.SelectionFont = _fontNorm;
-                infoBox.SelectionColor = _pal.Text;
-
-                int baseOriginX = infoBox.GetPositionFromCharIndex(line1Start).X;
-                int targetBodyX = infoBox.GetPositionFromCharIndex(bodyStart).X;
-                int urlIndent = Math.Max(0, targetBodyX - baseOriginX);
-                infoBox.Select(urlStart, UiText.HelpInfoRepoUrl.Length);
-                infoBox.SelectionIndent = urlIndent;
-                infoBox.Select(0, 0);
-            };
-            infoBox.HandleCreated += delegate { populateInfoBox(); };
-
-            ContextMenuStrip rtbMenu = new ContextMenuStrip();
-            ToolStripMenuItem miCopy = new ToolStripMenuItem(UiText.MenuCopy);
-            miCopy.Click += delegate { if (infoBox.SelectionLength > 0) infoBox.Copy(); };
-            ToolStripMenuItem miSelectAll = new ToolStripMenuItem(UiText.MenuSelectAll);
-            miSelectAll.Click += delegate { infoBox.SelectAll(); };
-            rtbMenu.Opening += delegate { miCopy.Enabled = infoBox.SelectionLength > 0; };
-            rtbMenu.Items.Add(miCopy);
-            rtbMenu.Items.Add(miSelectAll);
-            infoBox.ContextMenuStrip = rtbMenu;
-
-            infoBox.MouseMove += delegate(object sender, MouseEventArgs me)
-            {
-                int idx = infoBox.GetCharIndexFromPosition(me.Location);
-                bool overUrl = (idx >= urlStart && idx < urlStart + UiText.HelpInfoRepoUrl.Length);
-                infoBox.Cursor = overUrl ? Cursors.Hand : Cursors.IBeam;
-            };
-            infoBox.MouseUp += delegate(object sender, MouseEventArgs me)
-            {
-                if (me.Button == MouseButtons.Left && infoBox.SelectionLength == 0)
-                {
-                    int idx = infoBox.GetCharIndexFromPosition(me.Location);
-                    if (idx >= urlStart && idx < urlStart + UiText.HelpInfoRepoUrl.Length)
-                    {
-                        try { Process.Start(UiText.HelpInfoRepoUrl); } catch { }
-                    }
-                }
-            };
-            y += 154;
-
-            // Section 2: Main hotkeys
-            Label lblMain = new Label();
-            lblMain.Text = UiText.HelpSecMain;
-            lblMain.Font = _fontBold;
-            lblMain.ForeColor = _pal.Text;
-            lblMain.Location = new Point(14, y);
-            lblMain.Size = new Size(w, 20);
-            scroll.Controls.Add(lblMain);
-            y += 22;
-
-            string[,] mainRows = UiText.GetHelpMainRows();
-
-            int rowH = 26;
-            SurfaceBox mainCard = new SurfaceBox();
-            mainCard.Palette = _pal;
-            mainCard.Location = new Point(14, y);
-            mainCard.Size = new Size(w, rowH * (mainRows.GetLength(0)));
-            mainCard.PaintOverlay = delegate(Graphics g, ThemePalette pal, Rectangle r)
-            {
-                for (int i = 0; i < mainRows.GetLength(0); i++)
-                {
-                    int ry = i * rowH;
-                    if (i > 0)
-                    {
-                        using (Pen p = new Pen(pal.Border)) g.DrawLine(p, 0, ry, r.Width, ry);
-                    }
-                    int drawnW;
-                    UiDraw.DrawKeyCap(g, pal, _fontMono, mainRows[i, 0], 10, ry + 3, 28, 20, out drawnW);
-                    using (SolidBrush br = new SolidBrush(pal.TextMuted))
-                    {
-                        g.DrawString(mainRows[i, 1], _fontNorm, br, 10 + Math.Max(drawnW, 84) + 8, ry + 5);
-                    }
-                }
-            };
-            scroll.Controls.Add(mainCard);
-            y += mainCard.Height + 10;
-
-            // Section 3: Single key hotkeys
-            Label lblSub = new Label();
-            lblSub.Text = UiText.HelpSecSub;
-            lblSub.Font = _fontBold;
-            lblSub.ForeColor = _pal.Text;
-            lblSub.Location = new Point(14, y);
-            lblSub.Size = new Size(w, 20);
-            scroll.Controls.Add(lblSub);
-            y += 22;
-
-            string[,] subRows = UiText.GetHelpSubRows();
-
-            int colW = (w - 8) / 2;
-            for (int i = 0; i < subRows.GetLength(0); i++)
-            {
-                int col = i % 2;
-                int row = i / 2;
-                bool isLastFull = (i == subRows.GetLength(0) - 1 && (subRows.GetLength(0) % 2) == 1);
-                int cw = isLastFull ? w : colW;
-                int cx = 14 + (isLastFull ? 0 : col * (colW + 8));
-                int cy = y + row * 30;
-                int idx = i;
-
-                SurfaceBox sb = new SurfaceBox();
-                sb.Palette = _pal;
-                sb.CornerRadius = 7;
-                sb.Location = new Point(cx, cy);
-                sb.Size = new Size(cw, 26);
-                sb.PaintOverlay = delegate(Graphics g, ThemePalette pal, Rectangle r)
-                {
-                    int drawnW;
-                    UiDraw.DrawKeyCap(g, pal, _fontMono, subRows[idx, 0], 8, 3, 24, 20, out drawnW);
-                    using (SolidBrush br = new SolidBrush(pal.TextMuted))
-                    {
-                        g.DrawString(subRows[idx, 1], _fontNorm, br, 8 + drawnW + 8, 5);
-                    }
-                    using (SolidBrush brDim = new SolidBrush(pal.TextDim))
-                    {
-                        StringFormat sf = new StringFormat();
-                        sf.Alignment = StringAlignment.Far;
-                        g.DrawString(subRows[idx, 2], _fontNorm, brDim, r.Width - 10, 5, sf);
-                    }
-                };
-                scroll.Controls.Add(sb);
-            }
-            y += ((subRows.GetLength(0) + 1) / 2) * 30 + 6;
-
-            // Section 4: Audio explanation
-            Label lblSound = new Label();
-            lblSound.Text = UiText.HelpSecSound;
-            lblSound.Font = _fontBold;
-            lblSound.ForeColor = _pal.Text;
-            lblSound.Location = new Point(14, y);
-            lblSound.Size = new Size(w, 20);
-            scroll.Controls.Add(lblSound);
-            y += 22;
-
-            string[,] soundCards = UiText.GetHelpSoundCards();
-            int sw = (w - 12) / 3;
-            for (int i = 0; i < 3; i++)
-            {
-                int idx = i;
-                SurfaceBox sc = new SurfaceBox();
-                sc.Palette = _pal;
-                sc.CornerRadius = 8;
-                sc.Location = new Point(14 + i * (sw + 6), y);
-                sc.Size = new Size(sw, 48);
-                sc.PaintOverlay = delegate(Graphics g, ThemePalette pal, Rectangle r)
-                {
-                    Color c = idx == 0 ? pal.GreenText : (idx == 1 ? pal.BlueText : pal.AmberText);
-                    using (SolidBrush brHead = new SolidBrush(c))
-                    using (SolidBrush brSub = new SolidBrush(pal.TextDim))
-                    {
-                        g.DrawString(soundCards[idx, 0], _fontBold, brHead, 8, 7);
-                        g.DrawString(soundCards[idx, 1], _fontSmall, brSub, 8, 25);
-                    }
-                };
-                scroll.Controls.Add(sc);
-            }
-
-            // Footer with "知道了"
-            Panel footer = new Panel();
-            footer.Location = new Point(1, ClientSize.Height - 50);
-            footer.Size = new Size(ClientSize.Width - 2, 49);
-            footer.BackColor = _pal.Titlebar;
-            footer.Paint += delegate(object sender, PaintEventArgs e)
-            {
-                using (Pen p = new Pen(_pal.Border)) e.Graphics.DrawLine(p, 0, 0, footer.Width, 0);
-            };
-            Controls.Add(footer);
-
-            ActionControl btnOk = new ActionControl();
-            btnOk.Palette = _pal;
-            btnOk.Location = new Point(footer.Width - 102, 10);
-            btnOk.Size = new Size(88, 30);
-            btnOk.PaintHandler = delegate(Graphics g, ThemePalette pal, Rectangle r, bool hover, bool pressed)
-            {
-                Color bg = Color.FromArgb(14, 165, 233);
-                if (hover) bg = Color.FromArgb(2, 132, 199);
-                UiDraw.FillRoundRect(g, bg, r, 7);
-                using (SolidBrush br = new SolidBrush(Color.White))
-                {
-                    StringFormat sf = new StringFormat();
-                    sf.Alignment = StringAlignment.Center;
-                    sf.LineAlignment = StringAlignment.Center;
-                    g.DrawString(UiText.HelpBtnOk, _fontBold, br, r, sf);
-                }
-            };
-            btnOk.Click += delegate { Close(); };
-            footer.Controls.Add(btnOk);
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            base.OnPaint(e);
-            using (Pen pen = new Pen(_pal.BorderStrong))
-            {
-                e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
-            }
-        }
-    }
-
-    internal sealed class MainForm : Form
+    internal sealed partial class MainForm : Form
     {
         private readonly GameTrainerBackend _backend = new GameTrainerBackend();
         private readonly SoundFeedback _sound = new SoundFeedback();
         private readonly Timer _timer = new Timer();
         private readonly Dictionary<int, bool> _prevKeys = new Dictionary<int, bool>();
 
-        private ThemeMode _themeMode = ThemeMode.FollowSystem;
+        private ThemeMode _themeMode = ThemeMode.Dark;
         private ThemePalette _pal;
         private Icon _appIcon;
 
         private EdgePanel _titleBar;
-        private SegmentedControl _segTheme;
-        private SurfaceBox _statusCard;
+        private EdgePanel _statusCard;
 
         private SurfaceBox _cardUnit;
         private ActionControl _btnClearTracked;
@@ -3448,10 +3092,8 @@ namespace ZhCommunityTrainer
         private ActionControl _rowRevealStealth;
         private ActionControl _rowFastProd;
 
-        private SurfaceBox _cardBottomRight;
         private CustomCheck _chkSubHotkeys;
         private CustomCheck _chkSoundFeedback;
-        private ActionControl _btnRestoreAll;
 
         private EdgePanel _bottomBar;
         private string _footerMsg = UiText.DefaultFooterMsg;
@@ -3471,14 +3113,6 @@ namespace ZhCommunityTrainer
         private int _liveRank;
         private int _livePts;
         private int _liveSel;
-
-        private readonly Font _fTitle = new Font(UiText.UiFontName, 9.5f, FontStyle.Bold);
-        private readonly Font _fHead = new Font(UiText.UiFontName, 8.75f, FontStyle.Bold);
-        private readonly Font _fBtnBig = new Font(UiText.UiFontName, 9.5f, FontStyle.Bold);
-        private readonly Font _fBody = new Font(UiText.UiFontName, 8.25f, FontStyle.Regular);
-        private readonly Font _fBodyBold = new Font(UiText.UiFontName, 8.25f, FontStyle.Bold);
-        private readonly Font _fSub = new Font(UiText.UiFontName, 7.75f, FontStyle.Regular);
-        private readonly Font _fMono = new Font("Consolas", 8.25f, FontStyle.Bold);
 
         private const int VK_SHIFT = 0x10;
         private const int VK_F1 = 0x70;
@@ -3506,8 +3140,8 @@ namespace ZhCommunityTrainer
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
             Font = new Font(UiText.UiFontName, 8.5f);
-            AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new Size(790, 548);
+            AutoScaleMode = AutoScaleMode.None;
+            ClientSize = new Size(1000, 798);
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
 
             try
@@ -3532,9 +3166,14 @@ namespace ZhCommunityTrainer
             FormClosing += delegate
             {
                 _timer.Stop();
+                _timer.Dispose();
                 SystemEvents.UserPreferenceChanged -= OnSystemPreferenceChanged;
                 _sound.Dispose();
                 _backend.Dispose();
+                _themeMenu.Dispose();
+                _tips.Dispose();
+                _bannerArt.Dispose();
+                foreach (Font font in _viewFonts) font.Dispose();
             };
         }
 
@@ -3542,7 +3181,11 @@ namespace ZhCommunityTrainer
         {
             if (_themeMode == ThemeMode.FollowSystem && IsHandleCreated)
             {
-                BeginInvoke(new MethodInvoker(delegate { ApplyTheme(ThemeMode.FollowSystem); }));
+                BeginInvoke(new MethodInvoker(delegate
+                {
+                    if (!IsDisposed && _themeMode == ThemeMode.FollowSystem)
+                        ApplyTheme(ThemeMode.FollowSystem);
+                }));
             }
         }
 
@@ -3553,814 +3196,6 @@ namespace ZhCommunityTrainer
                 NativeMethods.ReleaseCapture();
                 NativeMethods.SendMessage(Handle, NativeMethods.WM_NCLBUTTONDOWN, NativeMethods.HTCAPTION, 0);
             }
-        }
-
-        private void BuildUi()
-        {
-            // Top 3px accent stripe + custom titlebar (y=3..45)
-            _titleBar = new EdgePanel();
-            _titleBar.Location = new Point(1, 3);
-            _titleBar.Size = new Size(ClientSize.Width - 2, 42);
-            _titleBar.MouseDown += BeginWindowDrag;
-            _titleBar.Paint += delegate(object sender, PaintEventArgs e)
-            {
-                int dw = _titleBar.DesignWidth > 0 ? _titleBar.DesignWidth : _titleBar.Width;
-                int dh = _titleBar.DesignHeight > 0 ? _titleBar.DesignHeight : _titleBar.Height;
-                float sxScale = dw > 0 ? _titleBar.Width / (float)dw : 1.0f;
-                float syScale = dh > 0 ? _titleBar.Height / (float)dh : 1.0f;
-
-                Graphics g = e.Graphics;
-                GraphicsState gs = g.Save();
-                if (Math.Abs(sxScale - 1.0f) > 0.001f || Math.Abs(syScale - 1.0f) > 0.001f)
-                {
-                    g.ScaleTransform(sxScale, syScale);
-                }
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-
-                // Icon box
-                Rectangle iconBox = new Rectangle(13, 8, 26, 26);
-                UiDraw.FillRoundRect(g, _pal.BlueBg, iconBox, 7);
-                UiDraw.DrawRoundRect(g, _pal.BlueBorder, iconBox, 7, 1.0f);
-                if (_appIcon != null)
-                {
-                    g.DrawIcon(_appIcon, new Rectangle(17, 12, 18, 18));
-                }
-
-                // Title text
-                using (SolidBrush br = new SolidBrush(_pal.Text))
-                {
-                    g.DrawString(UiText.MainWindowTitle, _fTitle, br, 46, 12);
-                }
-
-                // Process pill badge ("generalszh.exe") positioned dynamically after title
-                int badgeX = Math.Max(216, (int)Math.Ceiling(46 + g.MeasureString(UiText.MainWindowTitle, _fTitle).Width + 10));
-                Rectangle badge = new Rectangle(badgeX, 10, 106, 22);
-                UiDraw.FillRoundRect(g, _pal.Surface2, badge, 5);
-                UiDraw.DrawRoundRect(g, _pal.Border, badge, 5, 1.0f);
-                using (SolidBrush brMut = new SolidBrush(_pal.TextMuted))
-                {
-                    StringFormat sf = new StringFormat();
-                    sf.Alignment = StringAlignment.Center;
-                    sf.LineAlignment = StringAlignment.Center;
-                    g.DrawString("generalszh.exe", _fMono, brMut, badge, sf);
-                }
-
-                using (Pen borderPen = new Pen(_pal.Border))
-                {
-                    g.DrawLine(borderPen, 0, dh - 1, dw, dh - 1);
-                }
-                g.Restore(gs);
-            };
-            Controls.Add(_titleBar);
-
-            // Theme selector inside titlebar, slightly right of title/process badge (暗色 | 亮色 | 跟随系统)
-            _segTheme = new SegmentedControl();
-            _segTheme.Items = UiText.ThemeItems;
-            _segTheme.SelectedIndex = 2; // Follow System default
-            _segTheme.Location = new Point(416, 8);
-            _segTheme.Size = new Size(192, 26);
-            _segTheme.SelectedIndexChanged += delegate
-            {
-                if (_segTheme.SelectedIndex == 0) ApplyTheme(ThemeMode.Dark);
-                else if (_segTheme.SelectedIndex == 1) ApplyTheme(ThemeMode.Light);
-                else ApplyTheme(ThemeMode.FollowSystem);
-            };
-            _titleBar.Controls.Add(_segTheme);
-
-            // Titlebar window buttons: ?, -, x
-            ActionControl btnHelpTop = new ActionControl();
-            btnHelpTop.Location = new Point(_titleBar.Width - 102, 7);
-            btnHelpTop.Size = new Size(28, 28);
-            btnHelpTop.PaintHandler = delegate(Graphics g, ThemePalette pal, Rectangle r, bool hover, bool pressed)
-            {
-                if (hover) UiDraw.FillRoundRect(g, pal.SurfaceHover, r, 6);
-                using (Pen p = new Pen(hover ? pal.Text : pal.TextMuted, 1.4f))
-                {
-                    g.DrawEllipse(p, r.X + 7, r.Y + 7, 14, 14);
-                }
-                using (SolidBrush br = new SolidBrush(hover ? pal.Text : pal.TextMuted))
-                {
-                    StringFormat sf = new StringFormat();
-                    sf.Alignment = StringAlignment.Center;
-                    sf.LineAlignment = StringAlignment.Center;
-                    g.DrawString("?", new Font("Segoe UI", 8.5f, FontStyle.Bold), br, r, sf);
-                }
-            };
-            btnHelpTop.Click += delegate { ShowHelpDialog(); };
-            _titleBar.Controls.Add(btnHelpTop);
-
-            ActionControl btnMin = new ActionControl();
-            btnMin.Location = new Point(_titleBar.Width - 69, 7);
-            btnMin.Size = new Size(28, 28);
-            btnMin.PaintHandler = delegate(Graphics g, ThemePalette pal, Rectangle r, bool hover, bool pressed)
-            {
-                if (hover) UiDraw.FillRoundRect(g, pal.SurfaceHover, r, 6);
-                using (Pen p = new Pen(hover ? pal.Text : pal.TextMuted, 1.6f))
-                {
-                    g.DrawLine(p, r.X + 9, r.Y + 14, r.Right - 9, r.Y + 14);
-                }
-            };
-            btnMin.Click += delegate { WindowState = FormWindowState.Minimized; };
-            _titleBar.Controls.Add(btnMin);
-
-            ActionControl btnClose = new ActionControl();
-            btnClose.Location = new Point(_titleBar.Width - 36, 7);
-            btnClose.Size = new Size(28, 28);
-            btnClose.PaintHandler = delegate(Graphics g, ThemePalette pal, Rectangle r, bool hover, bool pressed)
-            {
-                if (hover) UiDraw.FillRoundRect(g, pal.RedBg, r, 6);
-                using (Pen p = new Pen(hover ? pal.RedText : pal.TextMuted, 1.6f))
-                {
-                    g.DrawLine(p, r.X + 9, r.Y + 9, r.Right - 9, r.Bottom - 9);
-                    g.DrawLine(p, r.Right - 9, r.Y + 9, r.X + 9, r.Bottom - 9);
-                }
-            };
-            btnClose.Click += delegate { Close(); };
-            _titleBar.Controls.Add(btnClose);
-
-            // Top Status Ribbon (y=55, h=40)
-            _statusCard = new SurfaceBox();
-            _statusCard.Location = new Point(14, 55);
-            _statusCard.Size = new Size(762, 40);
-            _statusCard.PaintOverlay = PaintStatusCard;
-            Controls.Add(_statusCard);
-
-            // LEFT COLUMN (x=14, w=434)
-            // Card 1: 单位修改 (y=106, h=158)
-            _cardUnit = new SurfaceBox();
-            _cardUnit.Location = new Point(14, 106);
-            _cardUnit.Size = new Size(434, 158);
-            _cardUnit.PaintOverlay = delegate(Graphics g, ThemePalette pal, Rectangle r)
-            {
-                DrawModuleHeader(g, pal, r, pal.AccentBlue, UiText.CardUnitTitle, UiText.CardUnitSub);
-            };
-            Controls.Add(_cardUnit);
-
-            _btnClearTracked = new ActionControl();
-            _btnClearTracked.Location = new Point(312, 6);
-            _btnClearTracked.Size = new Size(110, 22);
-            _btnClearTracked.PaintHandler = delegate(Graphics g, ThemePalette pal, Rectangle r, bool hover, bool pressed)
-            {
-                UiDraw.FillRoundRect(g, hover ? pal.SurfaceHover : pal.Surface2, r, 6);
-                UiDraw.DrawRoundRect(g, pal.Border, r, 6, 1.0f);
-                int total = _backend.InvincibleCount + _backend.AmmoTrackedCount;
-                string txt = string.Format(UiText.BtnClearTrackedFmt, total);
-                using (SolidBrush br = new SolidBrush(pal.TextMuted))
-                {
-                    StringFormat sf = new StringFormat();
-                    sf.Alignment = StringAlignment.Center;
-                    sf.LineAlignment = StringAlignment.Center;
-                    g.DrawString(txt, _fSub, br, r, sf);
-                }
-            };
-            _btnClearTracked.Click += delegate
-            {
-                if (!_backend.IsAttached)
-                {
-                    SetMessage(UiText.MsgNeedAttach, true);
-                    _sound.PlayWarn();
-                    return;
-                }
-                _backend.ClearTrackedObjects();
-                SetMessage(UiText.MsgClearedTracked, false);
-                _sound.PlayDisable();
-                _btnClearTracked.Invalidate();
-            };
-            _cardUnit.Controls.Add(_btnClearTracked);
-
-            ActionControl btnF1 = new ActionControl();
-            btnF1.Location = new Point(12, 44);
-            btnF1.Size = new Size(201, 56);
-            btnF1.PaintHandler = delegate(Graphics g, ThemePalette pal, Rectangle r, bool hover, bool pressed)
-            {
-                UiDraw.FillRoundRect(g, hover ? pal.BlueBgHover : pal.BlueBg, r, 10);
-                UiDraw.DrawRoundRect(g, pal.BlueBorder, r, 10, 1.0f);
-                int kw;
-                UiDraw.DrawKeyCap(g, pal, _fMono, "F1", 12, 10, 26, 20, out kw);
-                using (SolidBrush brT = new SolidBrush(pal.BlueText))
-                using (SolidBrush brS = new SolidBrush(pal.TextMuted))
-                {
-                    g.DrawString(UiText.F1Title, _fBtnBig, brT, 12 + kw + 8, 10);
-                    g.DrawString(UiText.F1Sub, _fSub, brS, 12, 35);
-                }
-                // Shield + icon
-                using (Pen p = new Pen(pal.BlueText, 1.5f))
-                {
-                    int ix = r.Right - 24;
-                    int iy = 18;
-                    g.DrawPolygon(p, new Point[]
-                    {
-                        new Point(ix + 7, iy),
-                        new Point(ix + 14, iy + 3),
-                        new Point(ix + 13, iy + 11),
-                        new Point(ix + 7, iy + 16),
-                        new Point(ix + 1, iy + 11),
-                        new Point(ix, iy + 3)
-                    });
-                    g.DrawLine(p, ix + 7, iy + 5, ix + 7, iy + 11);
-                    g.DrawLine(p, ix + 4, iy + 8, ix + 10, iy + 8);
-                }
-            };
-            btnF1.Click += delegate { TriggerF1(); };
-            _cardUnit.Controls.Add(btnF1);
-
-            ActionControl btnF2 = new ActionControl();
-            btnF2.Location = new Point(221, 44);
-            btnF2.Size = new Size(201, 56);
-            btnF2.PaintHandler = delegate(Graphics g, ThemePalette pal, Rectangle r, bool hover, bool pressed)
-            {
-                UiDraw.FillRoundRect(g, hover ? pal.RedBgHover : pal.RedBg, r, 10);
-                UiDraw.DrawRoundRect(g, pal.RedBorder, r, 10, 1.0f);
-                int kw;
-                UiDraw.DrawKeyCap(g, pal, _fMono, "F2", 12, 10, 26, 20, out kw);
-                using (SolidBrush brT = new SolidBrush(pal.RedText))
-                using (SolidBrush brS = new SolidBrush(pal.TextMuted))
-                {
-                    g.DrawString(UiText.F2Title, _fBtnBig, brT, 12 + kw + 8, 10);
-                    g.DrawString(UiText.F2Sub, _fSub, brS, 12, 35);
-                }
-                // Crosshair icon
-                using (Pen p = new Pen(pal.RedText, 1.5f))
-                {
-                    int cx = r.Right - 17;
-                    int cy = 26;
-                    g.DrawEllipse(p, cx - 7, cy - 7, 14, 14);
-                    g.DrawLine(p, cx, cy - 9, cx, cy - 4);
-                    g.DrawLine(p, cx, cy + 4, cx, cy + 9);
-                    g.DrawLine(p, cx - 9, cy, cx - 4, cy);
-                    g.DrawLine(p, cx + 4, cy, cx + 9, cy);
-                }
-            };
-            btnF2.Click += delegate { TriggerF2(); };
-            _cardUnit.Controls.Add(btnF2);
-
-            AddSingleUnitChip("[", UiText.ChipGodMode, 12, 114, 131, delegate
-            {
-                if (!EnsureSubHotkeyEnabledForClick()) return;
-                TriggerSingleUnit(true, false, false, "[", UiText.ChipGodMode);
-            });
-
-            AddSingleUnitChip("\\", UiText.ChipInfAmmo, 151, 114, 131, delegate
-            {
-                if (!EnsureSubHotkeyEnabledForClick()) return;
-                TriggerSingleUnit(false, true, false, "\\", UiText.ChipInfAmmo);
-            });
-
-            AddSingleUnitChip("P", UiText.ChipFastRank, 290, 114, 132, delegate
-            {
-                if (!EnsureSubHotkeyEnabledForClick()) return;
-                TriggerSingleUnit(false, false, true, "P", UiText.ChipFastRankDesc);
-            });
-
-            // Card 2: 将军与资源 (y=274, h=238 -> bottom=512)
-            _cardGen = new SurfaceBox();
-            _cardGen.Location = new Point(14, 274);
-            _cardGen.Size = new Size(434, 238);
-            _cardGen.PaintOverlay = delegate(Graphics g, ThemePalette pal, Rectangle r)
-            {
-                DrawModuleHeader(g, pal, r, pal.AccentAmber, UiText.CardGenTitle, null, UiText.CardGenRightHint);
-            };
-            Controls.Add(_cardGen);
-
-            // F5 Neutral Hero Card
-            ActionControl btnF5 = new ActionControl();
-            btnF5.Location = new Point(12, 46);
-            btnF5.Size = new Size(410, 60);
-            btnF5.PaintHandler = delegate(Graphics g, ThemePalette pal, Rectangle r, bool hover, bool pressed)
-            {
-                UiDraw.FillRoundRect(g, hover ? pal.SurfaceHover : pal.Surface2, r, 10);
-                UiDraw.DrawRoundRect(g, pal.BorderStrong, r, 10, 1.0f);
-                int kw;
-                UiDraw.DrawKeyCap(g, pal, _fMono, "F5", 12, 7, 26, 20, out kw);
-                using (SolidBrush br = new SolidBrush(pal.Text))
-                {
-                    g.DrawString(UiText.F5Title, _fBtnBig, br, 12 + kw + 8, 7);
-                }
-
-                string[] tags = UiText.GenComboTags;
-                int tx = 12;
-                for (int i = 0; i < tags.Length; i++)
-                {
-                    SizeF sz = g.MeasureString(tags[i], _fSub);
-                    int tw = (int)Math.Ceiling(sz.Width) + 12;
-                    Rectangle tr = new Rectangle(tx, 32, tw, 19);
-                    UiDraw.FillRoundRect(g, pal.Surface, tr, 5);
-                    UiDraw.DrawRoundRect(g, pal.Border, tr, 5, 1.0f);
-                    using (SolidBrush brTag = new SolidBrush(pal.TextMuted))
-                    {
-                        StringFormat sf = new StringFormat();
-                        sf.Alignment = StringAlignment.Center;
-                        sf.LineAlignment = StringAlignment.Center;
-                        g.DrawString(tags[i], _fSub, brTag, tr, sf);
-                    }
-                    tx += tw + 6;
-                }
-            };
-            btnF5.Click += delegate { TriggerF5(); };
-            _cardGen.Controls.Add(btnF5);
-
-            // Split Subpanels: 资源 & 军衔
-            SurfaceBox subRes = new SurfaceBox();
-            subRes.UseCardShadowBg = false;
-            subRes.CornerRadius = 10;
-            subRes.Location = new Point(12, 116);
-            subRes.Size = new Size(200, 110);
-            subRes.PaintOverlay = delegate(Graphics g, ThemePalette pal, Rectangle r)
-            {
-                using (SolidBrush br = new SolidBrush(pal.Text))
-                using (SolidBrush brDim = new SolidBrush(pal.TextDim))
-                {
-                    g.DrawString(UiText.SubResTitle, _fBodyBold, br, 10, 8);
-                    StringFormat sf = new StringFormat();
-                    sf.Alignment = StringAlignment.Far;
-                    g.DrawString(UiText.SubResRight, _fSub, brDim, r.Width - 10, 9, sf);
-                }
-            };
-            _cardGen.Controls.Add(subRes);
-
-            AddSplitSubButton(subRes, ";", UiText.BtnAddMoneyTitle, UiText.BtnAddMoneyTag, 8, 34, 184, delegate
-            {
-                if (!EnsureSubHotkeyEnabledForClick()) return;
-                TriggerAddMoney();
-            });
-
-            _btnInfPowerRow = new ActionControl();
-            _btnInfPowerRow.Location = new Point(8, 71);
-            _btnInfPowerRow.Size = new Size(184, 27);
-            _btnInfPowerRow.PaintHandler = delegate(Graphics g, ThemePalette pal, Rectangle r, bool hover, bool pressed)
-            {
-                UiDraw.FillRoundRect(g, hover ? pal.SurfaceHover : pal.Surface, r, 7);
-                UiDraw.DrawRoundRect(g, hover ? pal.BorderStrong : pal.Border, r, 7, 1.0f);
-                int kw;
-                UiDraw.DrawKeyCap(g, pal, _fMono, "'", 7, 4, 22, 19, out kw);
-                using (SolidBrush br = new SolidBrush(pal.Text))
-                {
-                    g.DrawString(UiText.BtnInfPowerTitle, _fBody, br, 7 + kw + 7, 5);
-                }
-                UiDraw.DrawSwitch(g, pal, new Rectangle(r.Width - 42, 4, 34, 19), _backend.LockEnergy);
-            };
-            _btnInfPowerRow.Click += delegate
-            {
-                if (!EnsureSubHotkeyEnabledForClick()) return;
-                ToggleLockEnergy();
-            };
-            subRes.Controls.Add(_btnInfPowerRow);
-
-            SurfaceBox subRank = new SurfaceBox();
-            subRank.UseCardShadowBg = false;
-            subRank.CornerRadius = 10;
-            subRank.Location = new Point(222, 116);
-            subRank.Size = new Size(200, 110);
-            subRank.PaintOverlay = delegate(Graphics g, ThemePalette pal, Rectangle r)
-            {
-                using (SolidBrush br = new SolidBrush(pal.Text))
-                using (SolidBrush brDim = new SolidBrush(pal.TextDim))
-                {
-                    g.DrawString(UiText.SubRankTitle, _fBodyBold, br, 10, 8);
-                    StringFormat sf = new StringFormat();
-                    sf.Alignment = StringAlignment.Far;
-                    g.DrawString(UiText.SubRankRight, _fSub, brDim, r.Width - 10, 9, sf);
-                }
-            };
-            _cardGen.Controls.Add(subRank);
-
-            AddSplitSubButton(subRank, ",", UiText.BtnFiveStarTitle, null, 8, 34, 184, delegate
-            {
-                if (!EnsureSubHotkeyEnabledForClick()) return;
-                TriggerFiveStar();
-            });
-
-            AddSplitSubButton(subRank, ".", UiText.BtnGenPtsTitle, null, 8, 71, 184, delegate
-            {
-                if (!EnsureSubHotkeyEnabledForClick()) return;
-                TriggerGeneralPoints();
-            });
-
-            // RIGHT COLUMN (x=460, w=316)
-            // Top Card: 全局开关 (y=106, h=318 -> 5 compact rows)
-            _cardGlobal = new SurfaceBox();
-            _cardGlobal.Location = new Point(460, 106);
-            _cardGlobal.Size = new Size(316, 318);
-            _cardGlobal.PaintOverlay = delegate(Graphics g, ThemePalette pal, Rectangle r)
-            {
-                DrawModuleHeader(g, pal, r, pal.AccentEmerald, UiText.CardGlobalTitle, null, UiText.CardGlobalRightHint);
-                // Scope sub-bar background (y=41, h=34)
-                Rectangle scopeBox = new Rectangle(10, 41, r.Width - 20, 34);
-                UiDraw.FillRoundRect(g, pal.Surface2, scopeBox, 8);
-                UiDraw.DrawRoundRect(g, pal.Border, scopeBox, 8, 1.0f);
-
-                int kw;
-                UiDraw.DrawKeyCap(g, pal, _fMono, "Shift+M", scopeBox.X + 8, scopeBox.Y + 7, 56, 20, out kw);
-                using (SolidBrush br = new SolidBrush(pal.TextMuted))
-                {
-                    g.DrawString(UiText.ScopeLabel, _fBodyBold, br, scopeBox.X + 8 + kw + 8, scopeBox.Y + 9);
-                }
-
-                // Dividers between 5 global toggle rows
-                using (Pen pen = new Pen(pal.Border))
-                {
-                    g.DrawLine(pen, 0, 82, r.Width, 82);
-                    g.DrawLine(pen, 0, 129, r.Width, 129);
-                    g.DrawLine(pen, 0, 176, r.Width, 176);
-                    g.DrawLine(pen, 0, 223, r.Width, 223);
-                    g.DrawLine(pen, 0, 270, r.Width, 270);
-                }
-            };
-            Controls.Add(_cardGlobal);
-
-            _segScope = new SegmentedControl();
-            _segScope.Items = UiText.ScopeItems;
-            _segScope.SelectedIndex = 0; // Self default
-            _segScope.AccentActiveAmber = true;
-            _segScope.Location = new Point(198, 45);
-            _segScope.Size = new Size(100, 26);
-            _segScope.SelectedIndexChanged += delegate
-            {
-                bool selfOnly = (_segScope.SelectedIndex == 0);
-                _backend.SelfOnlyScope = selfOnly;
-                SetMessage(selfOnly ? UiText.ScopeSelfMsg : UiText.ScopeAllMsg, false);
-                _sound.PlayEnable();
-            };
-            _cardGlobal.Controls.Add(_segScope);
-
-            _rowFastBuild = AddGlobalSwitchRow("F3", UiText.RowF3Title, UiText.RowF3Sub, 83,
-                delegate { return _backend.FastBuildEnabled; },
-                delegate { ToggleFastBuild(); });
-
-            _rowInfAmmo = AddGlobalSwitchRow("F4", UiText.RowF4Title, UiText.RowF4Sub, 130,
-                delegate { return _backend.AmmoPatchEnabled; },
-                delegate { ToggleAmmoPatch(); });
-
-            _rowRevealMap = AddGlobalSwitchRow("F6", UiText.RowF6Title, UiText.RowF6Sub, 177,
-                delegate { return _backend.RevealMapEnabled; },
-                delegate { ToggleRevealMap(); });
-
-            _rowRevealStealth = AddGlobalSwitchRow("F7", UiText.RowF7Title, UiText.RowF7Sub, 224,
-                delegate { return _backend.RevealStealthEnabled; },
-                delegate { ToggleRevealStealth(); });
-
-            _rowFastProd = AddGlobalSwitchRow("Shift+F/S", UiText.RowProdTitle, UiText.RowProdSub, 271,
-                delegate { return _backend.ProductionPatchEnabled; },
-                delegate { ToggleProductionPatch(); });
-
-            // Bottom-Right Gap Controls Card (x=460, y=434, w=316, h=78 -> flush with bottom 512)
-            _cardBottomRight = new SurfaceBox();
-            _cardBottomRight.Location = new Point(460, 434);
-            _cardBottomRight.Size = new Size(316, 78);
-            Controls.Add(_cardBottomRight);
-
-            _chkSubHotkeys = new CustomCheck();
-            _chkSubHotkeys.Text = UiText.ChkSubHotkeys;
-            _chkSubHotkeys.Checked = true;
-            _chkSubHotkeys.Location = new Point(12, 10);
-            _chkSubHotkeys.Size = new Size(168, 22);
-            _chkSubHotkeys.CheckedChanged += delegate
-            {
-                SetMessage(_chkSubHotkeys.Checked ? UiText.ChkSubHotkeysOn : UiText.ChkSubHotkeysOff, false);
-                if (_chkSubHotkeys.Checked) _sound.PlayEnable(); else _sound.PlayDisable();
-            };
-            _cardBottomRight.Controls.Add(_chkSubHotkeys);
-
-            _chkSoundFeedback = new CustomCheck();
-            _chkSoundFeedback.Text = UiText.ChkSound;
-            _chkSoundFeedback.Checked = true;
-            _chkSoundFeedback.Location = new Point(188, 10);
-            _chkSoundFeedback.Size = new Size(116, 22);
-            _chkSoundFeedback.CheckedChanged += delegate
-            {
-                _sound.Enabled = _chkSoundFeedback.Checked;
-                SetMessage(_sound.Enabled ? UiText.ChkSoundOn : UiText.ChkSoundOff, false);
-                if (_sound.Enabled) _sound.PlayEnable();
-            };
-            _cardBottomRight.Controls.Add(_chkSoundFeedback);
-
-            _btnRestoreAll = new ActionControl();
-            _btnRestoreAll.Location = new Point(12, 39);
-            _btnRestoreAll.Size = new Size(292, 30);
-            _btnRestoreAll.PaintHandler = delegate(Graphics g, ThemePalette pal, Rectangle r, bool hover, bool pressed)
-            {
-                UiDraw.FillRoundRect(g, hover ? pal.RedBgHover : pal.RedBg, r, 8);
-                UiDraw.DrawRoundRect(g, pal.RedBorder, r, 8, 1.0f);
-                using (SolidBrush br = new SolidBrush(pal.RedText))
-                {
-                    StringFormat sf = new StringFormat();
-                    sf.Alignment = StringAlignment.Center;
-                    sf.LineAlignment = StringAlignment.Center;
-                    g.DrawString(UiText.BtnRestoreAll, _fBodyBold, br, r, sf);
-                }
-            };
-            _btnRestoreAll.Click += delegate
-            {
-                if (!_backend.IsAttached)
-                {
-                    SetMessage(UiText.MsgRestoreNeedAttach, true);
-                    _sound.PlayWarn();
-                    return;
-                }
-                _backend.RestoreAll(false);
-                RefreshSwitches();
-                SetMessage(UiText.MsgRestoredAll, false);
-                _sound.PlayDisable();
-            };
-            _cardBottomRight.Controls.Add(_btnRestoreAll);
-
-            // Slim Bottom Status Bar (y=520, h=27)
-            _bottomBar = new EdgePanel();
-            _bottomBar.Location = new Point(1, 520);
-            _bottomBar.Size = new Size(ClientSize.Width - 2, 27);
-            _bottomBar.Paint += delegate(object sender, PaintEventArgs e)
-            {
-                int dw = _bottomBar.DesignWidth > 0 ? _bottomBar.DesignWidth : _bottomBar.Width;
-                int dh = _bottomBar.DesignHeight > 0 ? _bottomBar.DesignHeight : _bottomBar.Height;
-                float sxScale = dw > 0 ? _bottomBar.Width / (float)dw : 1.0f;
-                float syScale = dh > 0 ? _bottomBar.Height / (float)dh : 1.0f;
-
-                Graphics g = e.Graphics;
-                GraphicsState gs = g.Save();
-                if (Math.Abs(sxScale - 1.0f) > 0.001f || Math.Abs(syScale - 1.0f) > 0.001f)
-                {
-                    g.ScaleTransform(sxScale, syScale);
-                }
-                g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-                using (Pen pen = new Pen(_pal.Border))
-                {
-                    g.DrawLine(pen, 0, 0, dw, 0);
-                }
-                Color msgCol = _footerIsWarn ? _pal.AmberText : _pal.TextMuted;
-                using (SolidBrush br = new SolidBrush(msgCol))
-                {
-                    g.DrawString(_footerMsg, _fSub, br, 14, 6);
-                }
-                int sigCount = (_attached && _backend.Signatures != null) ? _backend.Signatures.ResolvedCount : 15;
-                string rightText = _attached ? string.Format(UiText.BottomRightReadyFmt, sigCount) : UiText.BottomRightWaiting;
-                using (SolidBrush brR = new SolidBrush(_attached ? _pal.GreenText : _pal.TextDim))
-                {
-                    StringFormat sf = new StringFormat();
-                    sf.Alignment = StringAlignment.Far;
-                    g.DrawString(rightText, _fSub, brR, dw - 14, 6, sf);
-                }
-                // Subtle bottom-right resize grip indicator
-                using (Pen gp = new Pen(_pal.BorderStrong, 1.1f))
-                {
-                    g.DrawLine(gp, dw - 8, dh - 2, dw - 2, dh - 8);
-                    g.DrawLine(gp, dw - 4, dh - 2, dw - 2, dh - 4);
-                }
-                g.Restore(gs);
-            };
-            Controls.Add(_bottomBar);
-        }
-
-        private void AddSingleUnitChip(string key, string label, int x, int y, int w, EventHandler onClick)
-        {
-            ActionControl chip = new ActionControl();
-            chip.Location = new Point(x, y);
-            chip.Size = new Size(w, 30);
-            chip.PaintHandler = delegate(Graphics g, ThemePalette pal, Rectangle r, bool hover, bool pressed)
-            {
-                UiDraw.FillRoundRect(g, hover ? pal.SurfaceHover : pal.Surface2, r, 8);
-                UiDraw.DrawRoundRect(g, hover ? pal.BorderStrong : pal.Border, r, 8, 1.0f);
-                int kw;
-                UiDraw.DrawKeyCap(g, pal, _fMono, key, 8, 5, 22, 20, out kw);
-                using (SolidBrush br = new SolidBrush(pal.Text))
-                {
-                    g.DrawString(label, _fBody, br, 8 + kw + 7, 7);
-                }
-            };
-            chip.Click += onClick;
-            _cardUnit.Controls.Add(chip);
-        }
-
-        private void AddSplitSubButton(SurfaceBox parent, string key, string label, string rightTag, int x, int y, int w, EventHandler onClick)
-        {
-            ActionControl btn = new ActionControl();
-            btn.Location = new Point(x, y);
-            btn.Size = new Size(w, 27);
-            btn.PaintHandler = delegate(Graphics g, ThemePalette pal, Rectangle r, bool hover, bool pressed)
-            {
-                UiDraw.FillRoundRect(g, hover ? pal.SurfaceHover : pal.Surface, r, 7);
-                UiDraw.DrawRoundRect(g, hover ? pal.BorderStrong : pal.Border, r, 7, 1.0f);
-                int kw;
-                UiDraw.DrawKeyCap(g, pal, _fMono, key, 7, 4, 22, 19, out kw);
-                using (SolidBrush br = new SolidBrush(pal.Text))
-                {
-                    g.DrawString(label, _fBody, br, 7 + kw + 7, 5);
-                }
-                if (!string.IsNullOrEmpty(rightTag))
-                {
-                    using (SolidBrush brDim = new SolidBrush(pal.TextDim))
-                    {
-                        StringFormat sf = new StringFormat();
-                        sf.Alignment = StringAlignment.Far;
-                        g.DrawString(rightTag, _fSub, brDim, r.Width - 8, 6, sf);
-                    }
-                }
-            };
-            btn.Click += onClick;
-            parent.Controls.Add(btn);
-        }
-
-        private ActionControl AddGlobalSwitchRow(string hotkey, string title, string sub, int y, Func<bool> getOn, EventHandler onClick)
-        {
-            ActionControl row = new ActionControl();
-            row.Location = new Point(1, y);
-            row.Size = new Size(314, 46);
-            row.PaintHandler = delegate(Graphics g, ThemePalette pal, Rectangle r, bool hover, bool pressed)
-            {
-                if (hover)
-                {
-                    using (SolidBrush brBg = new SolidBrush(pal.Surface2))
-                    {
-                        g.FillRectangle(brBg, r);
-                    }
-                }
-                int kw;
-                UiDraw.DrawKeyCap(g, pal, _fMono, hotkey, 11, 12, 28, 21, out kw);
-                int tx = 11 + kw + 9;
-                using (SolidBrush brT = new SolidBrush(pal.Text))
-                using (SolidBrush brS = new SolidBrush(pal.TextDim))
-                {
-                    g.DrawString(title, _fBodyBold, brT, tx, 6);
-                    g.DrawString(sub, _fSub, brS, tx, 24);
-                }
-                UiDraw.DrawSwitch(g, pal, new Rectangle(r.Width - 51, 12, 40, 21), getOn());
-            };
-            row.Click += onClick;
-            _cardGlobal.Controls.Add(row);
-            return row;
-        }
-
-        private void DrawModuleHeader(Graphics g, ThemePalette pal, Rectangle r, Color accent, string title, string subLeft, string rightHint = null)
-        {
-            Rectangle hdr = new Rectangle(1, 1, r.Width - 2, 33);
-            using (GraphicsPath path = new GraphicsPath())
-            {
-                int d = 18;
-                path.AddArc(hdr.X, hdr.Y, d, d, 180, 90);
-                path.AddArc(hdr.Right - d, hdr.Y, d, d, 270, 90);
-                path.AddLine(hdr.Right, hdr.Bottom, hdr.X, hdr.Bottom);
-                path.CloseFigure();
-                using (SolidBrush br = new SolidBrush(pal.ModuleHeader)) g.FillPath(br, path);
-            }
-            using (Pen pen = new Pen(pal.Border))
-            {
-                g.DrawLine(pen, 1, 34, r.Width - 2, 34);
-            }
-            UiDraw.FillRoundRect(g, accent, new Rectangle(12, 9, 3, 16), 2);
-            using (SolidBrush brT = new SolidBrush(pal.Text))
-            {
-                g.DrawString(title, _fHead, brT, 21, 9);
-            }
-            if (!string.IsNullOrEmpty(subLeft))
-            {
-                SizeF sz = g.MeasureString(title, _fHead);
-                using (SolidBrush brD = new SolidBrush(pal.TextDim))
-                {
-                    g.DrawString(subLeft, _fSub, brD, 25 + sz.Width, 10);
-                }
-            }
-            if (!string.IsNullOrEmpty(rightHint))
-            {
-                using (SolidBrush brD = new SolidBrush(pal.TextDim))
-                {
-                    StringFormat sf = new StringFormat();
-                    sf.Alignment = StringAlignment.Far;
-                    g.DrawString(rightHint, _fSub, brD, r.Width - 12, 10, sf);
-                }
-            }
-        }
-
-        private void PaintStatusCard(Graphics g, ThemePalette pal, Rectangle r)
-        {
-            Color redAccent = pal.IsDark ? Color.FromArgb(248, 113, 113) : pal.RedText;
-            bool isBadExe = !_attached && (_attachFail == GameTrainerBackend.AttachFailureReason.OriginalExeDetected || _attachFail == GameTrainerBackend.AttachFailureReason.IncompatibleZhExe);
-
-            Color dotColor = _attached ? pal.AccentEmerald : (isBadExe ? redAccent : pal.AccentAmber);
-            Color textColor = _attached ? pal.GreenText : (isBadExe ? redAccent : pal.AmberText);
-            using (SolidBrush dotBr = new SolidBrush(dotColor))
-            {
-                g.FillEllipse(dotBr, 14, 15, 10, 10);
-            }
-
-            string statusText;
-            if (_attached)
-            {
-                statusText = _inMatch ? UiText.StatusAttachedMatch : UiText.StatusAttachedMenu;
-            }
-            else if (_attachFail == GameTrainerBackend.AttachFailureReason.OriginalExeDetected)
-            {
-                string exeName = string.IsNullOrEmpty(_detectedExeName) ? "Generals.exe" : _detectedExeName;
-                statusText = string.Format(UiText.StatusOrigExeFmt, exeName);
-            }
-            else if (_attachFail == GameTrainerBackend.AttachFailureReason.IncompatibleZhExe)
-            {
-                statusText = UiText.StatusIncompatZh;
-            }
-            else
-            {
-                statusText = UiText.StatusWaiting;
-            }
-
-            using (SolidBrush brTxt = new SolidBrush(textColor))
-            {
-                g.DrawString(statusText, _fBodyBold, brTxt, 30, 12);
-            }
-
-            if (_attached && _inMatch)
-            {
-                int rx = r.Width - 12;
-                string rankStars = new string('★', Math.Max(0, Math.Min(5, _liveRank))) + new string('☆', Math.Max(0, 5 - Math.Max(0, Math.Min(5, _liveRank))));
-                string rankText = string.Format(UiText.PillRankValFmt, rankStars, _livePts);
-                string powerText = _backend.LockEnergy ? UiText.PillPowerLocked : string.Format("{0:+0;-0;0}", _liveProd - _liveCons);
-                string moneyText = string.Format("${0:N0}", _liveMoney);
-
-                rx -= DrawTelemetryPill(g, pal, rx, UiText.PillRankLabel, rankText, pal.GoldText, _fBodyBold) + 8;
-                rx -= DrawTelemetryPill(g, pal, rx, UiText.PillPowerLabel, powerText, pal.Text, _fMono) + 8;
-                DrawTelemetryPill(g, pal, rx, UiText.PillMoneyLabel, moneyText, pal.Text, _fMono);
-            }
-            else
-            {
-                string hint;
-                Color pillBg;
-                Color pillBorder;
-                Color pillText;
-                if (_attached)
-                {
-                    hint = UiText.HintAttachedMenu;
-                    pillBg = pal.AmberBg;
-                    pillBorder = pal.AmberBorder;
-                    pillText = pal.AmberText;
-                }
-                else if (_attachFail == GameTrainerBackend.AttachFailureReason.OriginalExeDetected)
-                {
-                    hint = UiText.HintOrigExe;
-                    pillBg = pal.RedBg;
-                    pillBorder = pal.RedBorder;
-                    pillText = redAccent;
-                }
-                else if (_attachFail == GameTrainerBackend.AttachFailureReason.IncompatibleZhExe)
-                {
-                    hint = UiText.HintIncompatZh;
-                    pillBg = pal.RedBg;
-                    pillBorder = pal.RedBorder;
-                    pillText = redAccent;
-                }
-                else
-                {
-                    hint = UiText.HintWaiting;
-                    pillBg = pal.AmberBg;
-                    pillBorder = pal.AmberBorder;
-                    pillText = pal.AmberText;
-                }
-
-                SizeF sz = g.MeasureString(hint, _fSub);
-                int pw = (int)Math.Ceiling(sz.Width) + 20;
-                Rectangle pill = new Rectangle(r.Width - 12 - pw, 8, pw, 24);
-                UiDraw.FillRoundRect(g, pillBg, pill, 7);
-                UiDraw.DrawRoundRect(g, pillBorder, pill, 7, 1.0f);
-                using (SolidBrush brH = new SolidBrush(pillText))
-                {
-                    StringFormat sf = new StringFormat();
-                    sf.Alignment = StringAlignment.Center;
-                    sf.LineAlignment = StringAlignment.Center;
-                    g.DrawString(hint, _fSub, brH, pill, sf);
-                }
-            }
-        }
-
-        private int DrawTelemetryPill(Graphics g, ThemePalette pal, int rightX, string label, string val, Color valColor, Font valFont)
-        {
-            SizeF sl = g.MeasureString(label, _fSub);
-            SizeF sv = g.MeasureString(val, valFont);
-            int pw = (int)Math.Ceiling(sl.Width + sv.Width) + 24;
-            Rectangle pill = new Rectangle(rightX - pw, 8, pw, 24);
-            UiDraw.FillRoundRect(g, pal.Surface2, pill, 7);
-            UiDraw.DrawRoundRect(g, pal.Border, pill, 7, 1.0f);
-            using (SolidBrush brL = new SolidBrush(pal.TextDim))
-            using (SolidBrush brV = new SolidBrush(valColor))
-            {
-                g.DrawString(label, _fSub, brL, pill.X + 9, pill.Y + 5);
-                g.DrawString(val, valFont, brV, pill.X + 13 + sl.Width, pill.Y + 4);
-            }
-            return pw;
-        }
-
-        public void ApplyTheme(ThemeMode mode)
-        {
-            _themeMode = mode;
-            _pal = ThemePalette.Create(mode);
-            BackColor = _pal.WinBg;
-            _titleBar.BackColor = _pal.Titlebar;
-            _bottomBar.BackColor = _pal.Titlebar;
-
-            // Theme selector custom active pill colors
-            _segTheme.Palette = _pal;
-            _segTheme.CustomActiveBg = new Color[] { _pal.BlueBgHover, _pal.BlueBgHover, _pal.BlueBgHover };
-            _segTheme.CustomActiveFg = new Color[] { _pal.BlueText, _pal.BlueText, _pal.BlueText };
-            _segTheme.CustomActiveBorder = new Color[] { _pal.BlueBorder, _pal.BlueBorder, _pal.BlueBorder };
-
-            AssignPaletteRecursive(this, _pal);
-            Invalidate(true);
         }
 
         private static void AssignPaletteRecursive(Control root, ThemePalette pal)
@@ -4383,6 +3218,15 @@ namespace ZhCommunityTrainer
         {
             base.OnLoad(e);
             CaptureBaseLayout();
+            Rectangle area = Screen.FromControl(this).WorkingArea;
+            using (Graphics g = CreateGraphics())
+            {
+                float scale = Math.Min(g.DpiX / 96f, Math.Min((area.Width - 20f) / _baseClientSize.Width,
+                                                           (area.Height - 20f) / _baseClientSize.Height));
+                scale = Math.Max(0.72f, scale);
+                ClientSize = new Size((int)Math.Round(_baseClientSize.Width * scale), (int)Math.Round(_baseClientSize.Height * scale));
+                Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + (area.Height - Height) / 2);
+            }
         }
 
         private void CaptureBaseLayout()
@@ -4570,17 +3414,6 @@ namespace ZhCommunityTrainer
         {
             base.OnPaint(e);
             Graphics g = e.Graphics;
-            // Top accent bar scaled proportionally
-            int barH = Math.Max(2, (int)Math.Round(3 * _uiScale));
-            Rectangle topRect = new Rectangle(0, 0, Width, barH);
-            using (LinearGradientBrush lg = new LinearGradientBrush(topRect, _pal.TopGradStart, _pal.TopGradEnd, 0.0f))
-            {
-                ColorBlend cb = new ColorBlend();
-                cb.Positions = new float[] { 0.0f, 0.52f, 1.0f };
-                cb.Colors = new Color[] { _pal.TopGradStart, _pal.TopGradMid, _pal.TopGradEnd };
-                lg.InterpolationColors = cb;
-                g.FillRectangle(lg, topRect);
-            }
             using (Pen borderPen = new Pen(_pal.WinBorder))
             {
                 g.DrawRectangle(borderPen, 0, 0, Width - 1, Height - 1);
@@ -4590,6 +3423,18 @@ namespace ZhCommunityTrainer
         private void OnTimerTick(object sender, EventArgs e)
         {
             bool attached = _backend.EnsureAttached();
+            // A failed scan is expensive. Keep diagnostics responsive while waiting for a different build.
+            _timer.Interval = attached ? 100 :
+                _backend.AttachFailure == GameTrainerBackend.AttachFailureReason.IncompatibleZhExe ? 1800 : 400;
+            string summary = AobDetailsForm.Summary(_backend);
+            bool reportChanged = summary != _aobSummary;
+            if (reportChanged)
+            {
+                _aobSummary = summary;
+                _aobIssue = AobDetailsForm.HasIssue(_backend);
+                _aobButton.Invalidate();
+                _statusCard.Invalidate();
+            }
             if (!attached)
             {
                 GameTrainerBackend.AttachFailureReason fail = _backend.AttachFailure;
@@ -4601,7 +3446,11 @@ namespace ZhCommunityTrainer
                 _detectedExeName = detectedExe;
                 if (changed)
                 {
+                    UpdateActionAvailability();
                     RefreshSwitches();
+                    _btnClearTracked.Invalidate();
+                    ResetKeyStates();
+                    _dashboard.Invalidate();
                     _statusCard.Invalidate();
                     _bottomBar.Invalidate();
                 }
@@ -4617,7 +3466,8 @@ namespace ZhCommunityTrainer
             uint money;
             int prod, cons, rankLevel, sciencePts, selCount;
             bool inMatch = _backend.TryReadPlayerStats(out money, out prod, out cons, out rankLevel, out sciencePts, out selCount);
-            bool statsChanged = attachChanged || (_inMatch != inMatch) || (_liveMoney != money) || (_liveProd != prod) || (_liveCons != cons) || (_liveRank != rankLevel) || (_livePts != sciencePts) || (_liveSel != selCount);
+            bool availabilityChanged = attachChanged || _inMatch != inMatch;
+            bool statsChanged = availabilityChanged || (_liveMoney != money) || (_liveProd != prod) || (_liveCons != cons) || (_liveRank != rankLevel) || (_livePts != sciencePts) || (_liveSel != selCount);
             _inMatch = inMatch;
             _liveMoney = money;
             _liveProd = prod;
@@ -4626,12 +3476,18 @@ namespace ZhCommunityTrainer
             _livePts = sciencePts;
             _liveSel = selCount;
 
+            if (availabilityChanged || reportChanged) UpdateActionAvailability();
             if (statsChanged)
             {
+                _dashboard.Invalidate();
                 _statusCard.Invalidate();
-                _bottomBar.Invalidate();
             }
-            _btnClearTracked.Invalidate();
+            int tracked = _backend.InvincibleCount + _backend.AmmoTrackedCount;
+            if (_lastTracked != tracked || statsChanged)
+            {
+                _lastTracked = tracked;
+                _btnClearTracked.Invalidate();
+            }
 
             if (_backend.IsGameForeground())
             {
@@ -4661,26 +3517,26 @@ namespace ZhCommunityTrainer
         {
             bool shiftDown = (NativeMethods.GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
 
-            if (IsKeyRising(VK_F1)) TriggerF1();
-            if (IsKeyRising(VK_F2)) TriggerF2();
-            if (IsKeyRising(VK_F3)) ToggleFastBuild();
-            if (IsKeyRising(VK_F4)) ToggleAmmoPatch();
-            if (IsKeyRising(VK_F5)) TriggerF5();
-            if (IsKeyRising(VK_F6)) ToggleRevealMap();
-            if (IsKeyRising(VK_F7)) ToggleRevealStealth();
+            if (IsKeyRising(VK_F1) && _cardUnit.Enabled) TriggerF1();
+            if (IsKeyRising(VK_F2) && _cardUnit.Enabled) TriggerF2();
+            if (IsKeyRising(VK_F3) && _cardGlobal.Enabled) ToggleFastBuild();
+            if (IsKeyRising(VK_F4) && _cardGlobal.Enabled) ToggleAmmoPatch();
+            if (IsKeyRising(VK_F5) && _cardGen.Enabled) TriggerF5();
+            if (IsKeyRising(VK_F6) && _cardGlobal.Enabled) ToggleRevealMap();
+            if (IsKeyRising(VK_F7) && _cardGlobal.Enabled) ToggleRevealStealth();
 
             bool fRising = IsKeyRising(VK_F);
             bool sRising = IsKeyRising(VK_S);
             bool mRising = IsKeyRising(VK_M);
-            if (shiftDown && fRising)
+            if (shiftDown && fRising && _cardGlobal.Enabled)
             {
                 SetProductionState(true);
             }
-            else if (shiftDown && sRising)
+            else if (shiftDown && sRising && _cardGlobal.Enabled)
             {
                 SetProductionState(false);
             }
-            if (shiftDown && mRising)
+            if (shiftDown && mRising && _cardGlobal.Enabled)
             {
                 _segScope.SelectedIndex = (_segScope.SelectedIndex == 0) ? 1 : 0;
                 bool selfOnly = (_segScope.SelectedIndex == 0);
@@ -4690,7 +3546,7 @@ namespace ZhCommunityTrainer
                 _sound.PlayEnable();
             }
 
-            if (!_chkSubHotkeys.Checked) return;
+            if (!_cardUnit.Enabled || !_chkSubHotkeys.Checked) return;
 
             if (IsKeyRising(VK_OEM_4))
             {
@@ -4722,15 +3578,12 @@ namespace ZhCommunityTrainer
             }
         }
 
-        private bool EnsureSubHotkeyEnabledForClick()
+        private string SwitchFailure(string detached)
         {
-            if (!_chkSubHotkeys.Checked)
-            {
-                SetMessage(UiText.MsgSubDisabledClick, true);
-                _sound.PlayWarn();
-                return false;
-            }
-            return true;
+            if (!_backend.IsAttached) return detached;
+            return _backend.GlobalSwitchesReady
+                ? LabelFor("未能切换该功能，请检查游戏状态。", "Could not apply the change. Check the game state.")
+                : LabelFor("全局开关未就绪，请点击右下角 AOB 查看详情。", "Switches unavailable. Click AOB for details.");
         }
 
         private void ToggleFastBuild()
@@ -4745,7 +3598,7 @@ namespace ZhCommunityTrainer
             else
             {
                 _rowFastBuild.Invalidate();
-                SetMessage(UiText.MsgF3Fail, true);
+                SetMessage(SwitchFailure(UiText.MsgF3Fail), true);
                 _sound.PlayWarn();
             }
         }
@@ -4762,7 +3615,7 @@ namespace ZhCommunityTrainer
             else
             {
                 _rowInfAmmo.Invalidate();
-                SetMessage(UiText.MsgF4Fail, true);
+                SetMessage(SwitchFailure(UiText.MsgF4Fail), true);
                 _sound.PlayWarn();
             }
         }
@@ -4779,7 +3632,7 @@ namespace ZhCommunityTrainer
             else
             {
                 _rowRevealMap.Invalidate();
-                SetMessage(UiText.MsgF6Fail, true);
+                SetMessage(SwitchFailure(UiText.MsgF6Fail), true);
                 _sound.PlayWarn();
             }
         }
@@ -4796,7 +3649,7 @@ namespace ZhCommunityTrainer
             else
             {
                 _rowRevealStealth.Invalidate();
-                SetMessage(UiText.MsgF7Fail, true);
+                SetMessage(SwitchFailure(UiText.MsgF7Fail), true);
                 _sound.PlayWarn();
             }
         }
@@ -4817,7 +3670,7 @@ namespace ZhCommunityTrainer
             else
             {
                 _rowFastProd.Invalidate();
-                SetMessage(UiText.MsgProdFail, true);
+                SetMessage(SwitchFailure(UiText.MsgProdFail), true);
                 _sound.PlayWarn();
             }
         }
@@ -4943,6 +3796,7 @@ namespace ZhCommunityTrainer
 
         private void RefreshSwitches()
         {
+            _cardGlobal.Invalidate();
             _rowFastBuild.Invalidate();
             _rowInfAmmo.Invalidate();
             _rowRevealMap.Invalidate();
@@ -4956,7 +3810,11 @@ namespace ZhCommunityTrainer
         {
             _footerMsg = text;
             _footerIsWarn = isWarning;
+            _tips.SetToolTip(_bottomBar, text);
+            _dashboard.Invalidate();
             _bottomBar.Invalidate();
+            _cardGlobal.Invalidate();
+            _statusCard.Invalidate();
         }
 
         private void ShowHelpDialog()

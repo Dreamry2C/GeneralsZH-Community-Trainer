@@ -9,6 +9,7 @@ if not exist "%CSC%" (
     exit /b 1
 )
 
+set "SOURCES=Program.cs TrainerView.cs TrainerGlyph.cs Banner.cs HelpDialog.cs AobDetails.cs"
 set "TARGET=%~1"
 if "%TARGET%"=="" set "TARGET=all"
 
@@ -41,7 +42,7 @@ echo Compiling release\绝命时刻社区版修改器.exe ...
 "%CSC%" /nologo /target:winexe /platform:x86 /optimize+ /codepage:65001 /utf8output ^
     /win32icon:"app.ico" ^
     /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll ^
-    /out:"release\绝命时刻社区版修改器.exe" "Program.cs"
+    /out:"release\绝命时刻社区版修改器.exe" %SOURCES%
 if errorlevel 1 (
     echo [ERROR] Chinese build failed!
     exit /b 1
@@ -55,7 +56,7 @@ echo Compiling release\GeneralsZH-Community-Trainer.exe ...
     /define:LANG_EN ^
     /win32icon:"app.ico" ^
     /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll ^
-    /out:"release\GeneralsZH-Community-Trainer.exe" "Program.cs"
+    /out:"release\GeneralsZH-Community-Trainer.exe" %SOURCES%
 if errorlevel 1 (
     echo [ERROR] English build failed!
     exit /b 1
