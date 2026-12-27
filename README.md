@@ -5,7 +5,7 @@
 面向 **TheSuperHackers 开源社区版** `generalszh.exe`（[GeneralsGameCode](https://github.com/TheSuperHackers/GeneralsGameCode)）的轻量级单文件绿色内存修改器，适用于基于社区版运行的《命令与征服：将军 - 绝命时刻》及各类 Mod（如五星之光等）。
 
 > [!IMPORTANT]
-> - **适配对象**：仅适配 **TheSuperHackers 开源社区版 `generalszh.exe`**。已实测适配 [`weekly-2026-12-18`](https://github.com/TheSuperHackers/GeneralsGameCode/releases/tag/weekly-2026-12-18)、[`weekly-2026-12-11`](https://github.com/TheSuperHackers/GeneralsGameCode/releases/tag/weekly-2026-12-11) 与 `weekly-2026-12-04` 版本（15/15 组 AOB 特征码全部通过）；**其他周构建或历史/后续版本由于代码或编译改动，可能会出现不适配的情况**（建议先用 `--self-test` 自检验证）。**不支持**原版 `Generals.exe` / `game.dat`（若检测到原版进程启动，主界面顶部状态栏会自动变红提示）。
+> - **适配对象**：仅适配 **TheSuperHackers 开源社区版 `generalszh.exe`**。已实测适配 [`weekly-2026-12-11`](https://github.com/TheSuperHackers/GeneralsGameCode/releases/tag/weekly-2026-12-11) 至 [`weekly-2026-12-25`](https://github.com/TheSuperHackers/GeneralsGameCode/releases/tag/weekly-2026-12-25) 版本（16/16 组 AOB 特征码全部通过）；**其他周构建或历史/后续版本由于代码或编译改动，可能会出现不适配的情况**（建议先用 `--self-test` 自检验证；部分匹配时仅置灰失效功能，其余已匹配功能仍可用）。**不支持**原版 `Generals.exe` / `game.dat`（若检测到原版进程启动，主界面顶部状态栏会自动变红提示）。
 > - **使用范围**：**仅限单人战役 / 遭遇战**，联机对战修改内存会触发 CRC 不同步。
 
 ---
@@ -13,7 +13,7 @@
 ## 核心特性
 
 - **单文件绿色运行**：原生 WinForms（.NET Framework 4.x x86）单可执行文件，无需额外运行库，**不写入任何配置文件或注册表**。
-- **AOB 兼容性检查**　点击右下角 AOB 查看和复制 15 个点位的检查结果。未匹配、多处匹配和结构不符的点位会标红，并列出关联功能。
+- **AOB 兼容性检查**　点击右下角 AOB 查看和复制 16 个点位的检查结果。未匹配、多处匹配和结构不符的点位会标红，并列出关联功能；部分兼容时状态栏与 AOB 按钮标黄并自动置灰失效功能。
 - **安全清理还原**：关闭全局开关或退出修改器时，自动还原全部代码补丁与战争迷雾状态（兼容战役黑色遮罩及局内 3D/小地图视野恢复）。
 - **按钮状态**　游戏未附加时，修改按钮灰显且无法操作。成功附加后可使用全局开关和一键还原，进入对局后开放单位和资源操作。关闭单键热键时，对应的七个按钮也会停用。
 - **主题与声音反馈**　每次启动默认使用暗色主题。点击问号左侧的图标可切换为亮色或跟随系统。未启动游戏时也可切换主题、提示音和单键热键。
@@ -22,9 +22,9 @@
 
 ---
 
-## Release 版本说明（当前版本：`v2026-12-18`）
+## Release 版本说明（当前版本：`v2026-12-25`）
 
-预编译可执行文件位于 `release/` 目录（对应 GitHub Releases [`v2026-12-18`](https://github.com/Dreamry2C/GeneralsZH-Community-Trainer/releases/tag/v2026-12-18)，已实测适配 `weekly-2026-12-18` 与 `weekly-2026-12-11`）：
+预编译可执行文件位于 `release/` 目录（对应 GitHub Releases [`v2026-12-25`](https://github.com/Dreamry2C/GeneralsZH-Community-Trainer/releases/tag/v2026-12-25)，已实测适配 `weekly-2026-12-11` 至 `weekly-2026-12-25`）：
 
 | 文件名 | 语言版本 | 说明 |
 | --- | --- | --- |
@@ -82,13 +82,13 @@ build.bat en
 
 ### 离线特征码自检
 
-不启动游戏也可验证目标 `generalszh.exe` 是否匹配全部 15 组 AOB 特征码：
+不启动游戏也可验证目标 `generalszh.exe` 是否匹配全部 16 组 AOB 特征码：
 
 ```bat
 release\绝命时刻社区版修改器.exe --self-test "E:\path\to\generalszh.exe"
 ```
 
-运行后会在同目录生成 `self_test_result.txt`，输出 `Resolved: 15/15 (IsReady=True)` 表示全部点位通过离线检查，实际附加状态以主窗口为准。
+运行后会在同目录生成 `self_test_result.txt`，输出 `Resolved: 16/16 (IsReady=True)` 表示全部点位通过离线检查，实际附加状态以主窗口为准。
 
 ---
 

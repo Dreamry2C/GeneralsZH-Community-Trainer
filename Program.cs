@@ -13,11 +13,11 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle(ZhCommunityTrainer.UiText.MainWindowTitle)]
-[assembly: AssemblyDescription("Trainer for TheSuperHackers GeneralsGameCode (weekly-2026-12-11 / 12-18)")]
+[assembly: AssemblyDescription("Trainer for TheSuperHackers GeneralsGameCode (weekly-2026-12-11 to 12-25)")]
 [assembly: AssemblyCopyright("Copyright (C) 2026 Mr.chen (Dreamry2C) - GNU GPL v3.0")]
-[assembly: AssemblyVersion("2026.12.18.0")]
-[assembly: AssemblyFileVersion("2026.12.18.0")]
-[assembly: AssemblyInformationalVersion("v2026-12-18")]
+[assembly: AssemblyVersion("2026.12.25.0")]
+[assembly: AssemblyFileVersion("2026.12.25.0")]
+[assembly: AssemblyInformationalVersion("v2026-12-25")]
 
 namespace ZhCommunityTrainer
 {
@@ -314,7 +314,7 @@ namespace ZhCommunityTrainer
         public uint MatchShroudFlatTerrain;
         public uint MatchShroudW3DRenderCopy;
         public uint MatchShroudW3DRelease;
-        public int ShroudW3DVariant; // 1 = 12-11 (dl), 2 = 12-04 / 12-18 (cl)
+        public int ShroudW3DVariant; // 1 = 12-11 (dl), 2 = 12-04 / 12-18..12-25 (cl)
         public uint MatchShroudPartStatus;
         public uint MatchShroudRadarDraw;
         public uint MatchStealthCalcLook;
@@ -2555,7 +2555,7 @@ namespace ZhCommunityTrainer
         public const string HelpTitle = "Guide & hotkey reference";
         public const string HelpCredit = "Author Mr.chen  ·  Reference Kayb.S";
         public const string HelpInfoTitle = "Requirements & usage";
-        public const string HelpInfoHint = "Tested with weekly-2026-12-11 / 12-18";
+        public const string HelpInfoHint = "Tested with weekly-2026-12-11 to 12-25";
         public const string HelpInfoRepoUrl = "https://github.com/TheSuperHackers/GeneralsGameCode";
         public const string HelpInfoProjectUrl = "https://github.com/Dreamry2C/GeneralsZH-Community-Trainer";
         public const string HelpAuthorBtn = "Author Mr.chen";
@@ -2735,7 +2735,7 @@ namespace ZhCommunityTrainer
         public const string HelpTitle = "使用说明与快捷键速查";
         public const string HelpCredit = "作者 Mr.chen  ·  参考 Kayb.S";
         public const string HelpInfoTitle = "运行要求与特性说明";
-        public const string HelpInfoHint = "已测适配 weekly-2026-12-11 / 12-18";
+        public const string HelpInfoHint = "已测适配 weekly-2026-12-11 至 12-25";
         public const string HelpInfoRepoUrl = "https://github.com/TheSuperHackers/GeneralsGameCode";
         public const string HelpInfoProjectUrl = "https://github.com/Dreamry2C/GeneralsZH-Community-Trainer";
         public const string HelpAuthorBtn = "作者 Mr.chen";
