@@ -15,6 +15,7 @@ namespace ZhCommunityTrainer
         private readonly string[,] _secondary = UiText.GetHelpSubRows();
         private readonly string[,] _sounds = UiText.GetHelpSoundCards();
         private readonly ContextMenuStrip _copyMenu = new ContextMenuStrip();
+        private readonly ToolTip _tips = new ToolTip { InitialDelay = 300, ReshowDelay = 120, AutoPopDelay = 10000 };
         private SoundFeedback _preview;
         private Font _body, _bold, _header, _title, _key, _small, _link;
         private float _scale;
@@ -74,6 +75,15 @@ namespace ZhCommunityTrainer
                 TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
         }
 
+        private void OpenUrl(string url)
+        {
+            try { Process.Start(url); }
+            catch (System.ComponentModel.Win32Exception)
+            {
+                MessageBox.Show(this, UiText.HelpLinkFailed, UiText.HelpTitle, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
         private void BuildBars()
         {
             EdgePanel title = new EdgePanel();
@@ -116,12 +126,54 @@ namespace ZhCommunityTrainer
             EdgePanel footer = new EdgePanel();
             footer.Bounds = new Rectangle(1, ClientSize.Height - D(50) - 1, ClientSize.Width - 2, D(50));
             footer.BackColor = _pal.Titlebar;
+            int textW = TextRenderer.MeasureText(UiText.HelpAuthorBtn, _body, Size.Empty, TextFormatFlags.NoPadding).Width;
+            int btnW = textW + D(36);
+            ActionControl authorBtn = new ActionControl();
+            authorBtn.Palette = _pal;
+            authorBtn.AccessibleName = UiText.HelpAuthorBtn + " " + UiText.HelpInfoProjectUrl;
+            authorBtn.Bounds = new Rectangle(D(18), D(10), btnW, D(30));
+            _tips.SetToolTip(authorBtn, UiText.HelpInfoProjectUrl);
+            authorBtn.PaintHandler = delegate(Graphics g, ThemePalette pal, Rectangle r, bool hover, bool down)
+            {
+                Color fill = hover ? pal.BlueBg : pal.Surface2;
+                Color border = hover ? pal.BlueBorder : pal.BorderStrong;
+                Color ink = hover ? pal.BlueText : pal.Text;
+                Color iconInk = hover ? pal.BlueText : pal.TextMuted;
+                UiDraw.FillRoundRect(g, fill, r, D(6));
+                UiDraw.DrawRoundRect(g, border, r, D(6), 1);
+                Draw(g, UiText.HelpAuthorBtn, _body, ink, new Rectangle(D(10), 0, textW + D(2), r.Height));
+                int ix = r.Width - D(20);
+                using (Pen p = new Pen(iconInk, 1.4f * _scale))
+                {
+                    p.StartCap = LineCap.Round;
+                    p.EndCap = LineCap.Round;
+                    p.LineJoin = LineJoin.Round;
+                    g.DrawLines(p, new PointF[]
+                    {
+                        new PointF(ix + D(4), D(10)),
+                        new PointF(ix, D(10)),
+                        new PointF(ix, D(20)),
+                        new PointF(ix + D(10), D(20)),
+                        new PointF(ix + D(10), D(16))
+                    });
+                    g.DrawLines(p, new PointF[]
+                    {
+                        new PointF(ix + D(6), D(10)),
+                        new PointF(ix + D(10), D(10)),
+                        new PointF(ix + D(10), D(14))
+                    });
+                    g.DrawLine(p, ix + D(5), D(15), ix + D(10), D(10));
+                }
+            };
+            authorBtn.Click += delegate { OpenUrl(UiText.HelpInfoProjectUrl); };
+            int refX = authorBtn.Right + D(10);
             footer.Paint += delegate(object sender, PaintEventArgs e)
             {
                 using (Pen p = new Pen(_pal.Border)) e.Graphics.DrawLine(p, 0, 0, footer.Width, 0);
-                Draw(e.Graphics, UiText.HelpCredit, _body, _pal.TextMuted, new Rectangle(D(18), 0, D(432), footer.Height));
+                Draw(e.Graphics, UiText.HelpRefLabel, _body, _pal.TextMuted, new Rectangle(refX, 0, footer.Width - refX - D(236), footer.Height));
             };
             Controls.Add(footer);
+            footer.Controls.Add(authorBtn);
             ActionControl copy = FooterButton(footer, UiText.HelpCopyAll, 224, 112, false);
             copy.Click += delegate
             {
@@ -224,19 +276,21 @@ namespace ZhCommunityTrainer
             card.PaintOverlay = delegate(Graphics g, ThemePalette pal, Rectangle r)
             {
                 for (int i = 0; i < _info.GetLength(0); i++)
-                    Draw(g, _info[i, 0], _bold, pal.TextMuted, new Rectangle(D(14), D(5 + i * 22), D(76), D(22)));
+                    if (!string.IsNullOrEmpty(_info[i, 0]))
+                        Draw(g, _info[i, 0], _bold, pal.TextMuted, new Rectangle(D(14), D(5 + i * 22), D(76), D(22)));
             };
             for (int i = 0; i < _info.GetLength(0); i++)
             {
-                bool url = _info[i, 1] == UiText.HelpInfoRepoUrl;
+                string textVal = _info[i, 1];
+                bool url = textVal.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
                 TextBox field = new TextBox();
-                field.AccessibleName = _info[i, 0];
+                field.AccessibleName = string.IsNullOrEmpty(_info[i, 0]) && i > 0 ? _info[i - 1, 0] : _info[i, 0];
                 field.ReadOnly = true;
                 field.BorderStyle = BorderStyle.None;
                 field.Font = url ? _link : _body;
                 field.BackColor = _pal.Surface;
                 field.ForeColor = url ? _pal.BlueText : i == 3 ? _pal.AmberText : _pal.Text;
-                field.Text = _info[i, 1];
+                field.Text = textVal;
                 field.SelectionStart = 0;
                 field.TabStop = false;
                 field.ContextMenuStrip = _copyMenu;
@@ -246,14 +300,11 @@ namespace ZhCommunityTrainer
                 {
                     field.Width = Math.Min(field.Width, TextRenderer.MeasureText(field.Text, field.Font).Width);
                     field.Cursor = Cursors.Hand;
+                    string targetUrl = textVal;
                     field.MouseUp += delegate(object sender, MouseEventArgs e)
                     {
                         if (e.Button != MouseButtons.Left || field.SelectionLength != 0 || !field.ClientRectangle.Contains(e.Location)) return;
-                        try { Process.Start(UiText.HelpInfoRepoUrl); }
-                        catch (System.ComponentModel.Win32Exception)
-                        {
-                            MessageBox.Show(this, UiText.HelpLinkFailed, UiText.HelpTitle, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                        }
+                        OpenUrl(targetUrl);
                     };
                 }
                 card.Controls.Add(field);
@@ -354,7 +405,7 @@ namespace ZhCommunityTrainer
                     text.AppendLine();
                 }
             }
-            return text.AppendLine().Append(UiText.HelpCredit).ToString();
+            return text.AppendLine().Append(UiText.HelpAuthorBtn).Append("  ").Append(UiText.HelpInfoProjectUrl).Append("  ").Append(UiText.HelpRefLabel).ToString();
         }
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -375,6 +426,7 @@ namespace ZhCommunityTrainer
             if (disposing)
             {
                 if (_preview != null) _preview.Dispose();
+                _tips.Dispose();
                 _copyMenu.Dispose();
                 foreach (Font f in new Font[] { _body, _bold, _title, _header, _small, _key, _link })
                     if (f != null) f.Dispose();

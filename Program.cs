@@ -2553,10 +2553,13 @@ namespace ZhCommunityTrainer
         public const string MsgGenPtsOk = ". Added 25 General Upgrade Points";
 
         public const string HelpTitle = "Guide & hotkey reference";
-        public const string HelpCredit = "Reference  Kayb.S   ·   Author  Mr.chen";
+        public const string HelpCredit = "Author Mr.chen  ·  Reference Kayb.S";
         public const string HelpInfoTitle = "Requirements & usage";
         public const string HelpInfoHint = "Tested with weekly-2026-12-11 / 12-18";
         public const string HelpInfoRepoUrl = "https://github.com/TheSuperHackers/GeneralsGameCode";
+        public const string HelpInfoProjectUrl = "https://github.com/Dreamry2C/GeneralsZH-Community-Trainer";
+        public const string HelpAuthorBtn = "Author Mr.chen";
+        public const string HelpRefLabel = "·  Reference Kayb.S";
         public const string HelpSecMain = "Main hotkeys";
         public const string HelpMainHint = "Active when the game has focus";
         public const string HelpSecSub = "Single-key shortcuts";
@@ -2576,7 +2579,7 @@ namespace ZhCommunityTrainer
             return new string[,]
             {
                 { "Target", "TheSuperHackers generalszh.exe only. Original Generals.exe is unsupported." },
-                { "Project", HelpInfoRepoUrl },
+                { "", HelpInfoRepoUrl },
                 { "Setup", string.Format("Portable EXE. Click AOB in the status bar to check all {0} signatures.", (int)SignatureId.Count) },
                 { "Scope", "Offline campaigns and skirmishes only. Multiplayer will desync." },
                 { "Usage", "Click or drag to select targets. Exit to restore patches and fog of war." }
@@ -2730,10 +2733,13 @@ namespace ZhCommunityTrainer
         public const string MsgGenPtsOk = ". 已增加 25 将军升级点数";
 
         public const string HelpTitle = "使用说明与快捷键速查";
-        public const string HelpCredit = "参考 Kayb.S  ·  作者 Mr.chen";
+        public const string HelpCredit = "作者 Mr.chen  ·  参考 Kayb.S";
         public const string HelpInfoTitle = "运行要求与特性说明";
         public const string HelpInfoHint = "已测适配 weekly-2026-12-11 / 12-18";
         public const string HelpInfoRepoUrl = "https://github.com/TheSuperHackers/GeneralsGameCode";
+        public const string HelpInfoProjectUrl = "https://github.com/Dreamry2C/GeneralsZH-Community-Trainer";
+        public const string HelpAuthorBtn = "作者 Mr.chen";
+        public const string HelpRefLabel = "·  参考 Kayb.S";
         public const string HelpSecMain = "主功能快捷键";
         public const string HelpMainHint = "游戏窗口位于前台时响应";
         public const string HelpSecSub = "单项微调快捷键";
@@ -2753,7 +2759,7 @@ namespace ZhCommunityTrainer
             return new string[,]
             {
                 { "适配对象", "仅支持 TheSuperHackers 开源社区版 generalszh.exe，不支持原版 Generals.exe。" },
-                { "项目地址", HelpInfoRepoUrl },
+                { "", HelpInfoRepoUrl },
                 { "技术特性", string.Format("单文件运行，自动定位特征码。点击底栏 AOB 可查看 {0} 个点位的匹配详情。", (int)SignatureId.Count) },
                 { "使用范围", "仅限单人战役和离线遭遇战，联机使用会导致 CRC 不同步。" },
                 { "操作说明", "左键点选或框选目标即可，无需双击。退出时自动还原补丁和战争迷雾。" }
