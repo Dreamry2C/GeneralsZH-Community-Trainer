@@ -18,7 +18,7 @@ namespace ZhCommunityTrainer
         private readonly List<Font> _viewFonts = new List<Font>();
         private Font _heading, _strong, _body, _caption, _mono, _number;
         private string _aobSummary;
-        private bool _aobIssue;
+        private AobCompatLevel _aobLevel;
         private int _lastTracked = -1;
 
         private static string LabelFor(string zh, string en)
@@ -112,13 +112,20 @@ namespace ZhCommunityTrainer
 
         private void UpdateActionAvailability()
         {
-            bool live = _attached && _inMatch;
-            _cardUnit.Enabled = live;
-            _cardGen.Enabled = live;
-            _cardGlobal.Enabled = _attached && !_aobIssue;
-            _restoreButton.Enabled = _attached;
+            bool liveUnit = _attached && (_backend.CanUseResources ? _inMatch : _backend.CanUseUnits);
+            bool liveGen = _attached && _inMatch;
+            _cardUnit.Enabled = liveUnit && _backend.CanUseUnits;
+            _cardGen.Enabled = liveGen && _backend.CanUseResources;
+            _cardGlobal.Enabled = _attached && _backend.HasAnyGlobalSwitch;
+            _segScope.Enabled = _attached && _backend.CanUseScope;
+            _rowFastBuild.Enabled = _attached && _backend.CanFastBuild;
+            _rowInfAmmo.Enabled = _attached && _backend.CanAmmoPatch;
+            _rowFastProd.Enabled = _attached && _backend.CanProductionPatch;
+            _rowRevealMap.Enabled = _attached && _backend.CanRevealMap;
+            _rowRevealStealth.Enabled = _attached && _backend.CanRevealStealth;
+            _restoreButton.Enabled = _attached && _backend.HasAnyFeature;
             foreach (ActionControl action in _singleActions)
-                action.Enabled = live && _chkSubHotkeys.Checked;
+                action.Enabled = (action.Parent == _cardUnit ? _cardUnit.Enabled : _cardGen.Enabled) && _chkSubHotkeys.Checked;
         }
 
         private void BuildTitle()
@@ -260,8 +267,9 @@ namespace ZhCommunityTrainer
             UiDraw.DrawRoundRect(g,p.Border,r,11,1);
             bool original = !_attached && _attachFail == GameTrainerBackend.AttachFailureReason.OriginalExeDetected;
             bool failed = !_attached && _attachFail == GameTrainerBackend.AttachFailureReason.IncompatibleZhExe;
-            bool limited = _attached && _aobIssue;
-            Color color = original || failed ? p.RedText : !_attached || limited ? p.AmberText : p.GreenText;
+            bool partial = _attached && _aobLevel == AobCompatLevel.Partial;
+            Color color = original || failed ? p.RedText : !_attached || partial ? p.AmberText : p.GreenText;
+            Color hintColor = original || failed ? p.RedText : partial ? p.AmberText : p.Text;
             string state, hint;
             string exe = original ? (string.IsNullOrEmpty(_detectedExeName) ? "Generals.exe" : _detectedExeName) : "generalszh.exe";
             if (original)
@@ -271,10 +279,10 @@ namespace ZhCommunityTrainer
             }
             else if (failed)
             {
-                bool mismatch = _backend.LastScan != null && !_backend.LastScan.IsReady;
+                bool mismatch = _backend.LastScan != null && _backend.LastScan.ResolvedCount == 0;
                 state = mismatch ? LabelFor("版本不兼容", "Incompatible build") : LabelFor("未能附加", "Attach failed");
-                hint = mismatch ? LabelFor("部分特征码未通过，点击右下角 AOB 查看失效点位及关联功能。",
-                                            "Some checks failed. Click AOB below for details and affected features.") :
+                hint = mismatch ? LabelFor("特征码全部未通过，当前版本不受支持，点击右下角 AOB 查看详情。",
+                                            "No signatures matched. This build is unsupported. Click AOB below for details.") :
                     LabelFor("未能附加到社区版，点击右下角 AOB 查看检查结果。", "Unable to attach. Click AOB below to check the results.");
             }
             else if (!_attached)
@@ -282,21 +290,30 @@ namespace ZhCommunityTrainer
                 state = LabelFor("等待游戏启动", "Waiting for game");
                 hint = UiText.HintWaiting;
             }
+            else if (partial)
+            {
+                SignatureSet scan = _backend.LastScan;
+                bool aobPartial = scan != null && !scan.IsReady;
+                state = aobPartial ? LabelFor("部分兼容", "Partial match") : LabelFor("部分功能受限", "Limited mode");
+                hint = aobPartial
+                    ? string.Format(LabelFor("已匹配 {0}/15 项特征码，未兼容功能已置灰；点击右下角 AOB 查看详情。",
+                                             "{0}/15 signatures matched. Unsupported features disabled; click AOB for details."), scan.ResolvedCount)
+                    : LabelFor("部分功能初始化受限并已置灰，点击右下角 AOB 查看详情。",
+                               "Some features failed to initialize and were disabled. Click AOB for details.");
+            }
             else
             {
-                state = limited ? LabelFor("开关不可用","Switches unavailable") :
-                    _inMatch ? LabelFor("局内就绪", "In match") : LabelFor("游戏主菜单", "Main menu");
-                hint = limited ? LabelFor("全局开关初始化失败，点击右下角 AOB 查看详情。", "Switch initialization failed. Click AOB for details.") :
-                    _inMatch ? UiText.HintAttachedMatch : UiText.HintAttachedMenu;
+                state = _inMatch ? LabelFor("局内就绪", "In match") : LabelFor("游戏主菜单", "Main menu");
+                hint = _inMatch ? UiText.HintAttachedMatch : UiText.HintAttachedMenu;
             }
             using (SolidBrush glow = new SolidBrush(Color.FromArgb(34,color))) g.FillEllipse(glow,20,23,18,18);
             using (SolidBrush dot = new SolidBrush(color)) g.FillEllipse(dot,25,28,8,8);
             Print(g,state,_strong,color,48,9,157,23);
             Print(g,exe,_mono,p.TextMuted,48,33,157,21);
             Rule(g,p.BorderStrong,211,14,211,48);
-            string glyph = _attached && _inMatch && !limited ? "check" : "info";
+            string glyph = _attached && _inMatch && !partial ? "check" : "info";
             TrainerGlyph.Draw(g,glyph,color,232,(r.Height-19)/2,19);
-            Print(g,hint,_body,original || failed || limited ? p.RedText : p.Text,261,0,692,r.Height);
+            Print(g,hint,_body,hintColor,261,0,692,r.Height);
         }
 
         private void PaintDashboard(Graphics g, ThemePalette p, Rectangle r)
@@ -464,7 +481,7 @@ namespace ZhCommunityTrainer
                 UiDraw.DrawRoundRect(g,p.Border,box,8,1);
                 Print(g,UiText.ScopeLabel,_body,p.Text,30,48,70,47);
                 Key(g,p,161,61,"Shift+M",p.TextMuted,67);
-                if (!_cardGlobal.Enabled) UiDraw.DimDisabled(g,p.WinBg,new Rectangle(22,53,196,36));
+                if (!_segScope.Enabled) UiDraw.DimDisabled(g,p.WinBg,new Rectangle(22,53,196,36));
             };
             _segScope=new SegmentedControl
             {
@@ -569,15 +586,19 @@ namespace ZhCommunityTrainer
                 Print(g,_footerMsg,_caption,c,43,0,656,34);
             });
             _aobSummary=AobDetailsForm.Summary(_backend);
+            _aobLevel=AobDetailsForm.GetLevel(_backend);
             _aobButton=Button(_bottomBar,new Rectangle(708,3,278,28),LabelFor("AOB 兼容性检查","AOB compatibility checks"),
                 delegate(Graphics g, ThemePalette p, Rectangle r, bool hover, bool pressed)
                 {
                     if (hover) UiDraw.FillRoundRect(g,p.SurfaceHover,r,6);
-                    Color c=_aobIssue?p.RedText:_attached?p.GreenText:p.TextMuted;
+                    Color c=_aobLevel==AobCompatLevel.Incompatible?p.RedText:
+                        _aobLevel==AobCompatLevel.Partial?p.AmberText:
+                        _aobLevel==AobCompatLevel.Ready?p.GreenText:p.TextMuted;
+                    Color ink=hover && c==p.TextMuted?p.Text:c;
                     Print(g,Application.ProductVersion,_caption,p.TextDim,0,0,89,r.Height,StringAlignment.Far);
                     Rule(g,p.BorderStrong,100,8,100,20);
-                    Print(g,_aobSummary,_caption,hover?p.GoldText:c,108,0,146,r.Height,StringAlignment.Far);
-                    TrainerGlyph.Draw(g,"chevron",hover?p.GoldText:c,258,7,14);
+                    Print(g,_aobSummary,_caption,ink,108,0,146,r.Height,StringAlignment.Far);
+                    TrainerGlyph.Draw(g,"chevron",ink,258,7,14);
                 },delegate
                 {
                     using (AobDetailsForm dlg=new AobDetailsForm(_pal,_backend)) dlg.ShowDialog(this);

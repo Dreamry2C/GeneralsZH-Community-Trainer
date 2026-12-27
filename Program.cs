@@ -326,10 +326,20 @@ namespace ZhCommunityTrainer
         public readonly SignatureResult[] Results = new SignatureResult[(int)SignatureId.Count];
         public List<string> DiagnosticLines = new List<string>();
 
+        public bool IsResolved(SignatureId id)
+        {
+            return Results[(int)id] == SignatureResult.Resolved;
+        }
+
         public void MarkResolved(SignatureId id)
         {
             Results[(int)id] = SignatureResult.Resolved;
             ResolvedCount++;
+        }
+
+        public bool HasAnyResolved
+        {
+            get { return ResolvedCount > 0; }
         }
 
         public bool IsReady
@@ -675,6 +685,46 @@ namespace ZhCommunityTrainer
         // Keep an unsuccessful scan available to the diagnostics view without
         // publishing a partial result to the game controls.
         public SignatureSet LastScan { get; private set; }
+        public bool CanUseUnits
+        {
+            get { return IsAttached && Signatures.IsResolved(SignatureId.TheInGameUI); }
+        }
+        public bool CanUseResources
+        {
+            get { return IsAttached && Signatures.IsResolved(SignatureId.ThePlayerList); }
+        }
+        public bool CanFastBuild
+        {
+            get { return IsAttached && _fastBuildPatches.Count > 0; }
+        }
+        public bool CanAmmoPatch
+        {
+            get { return IsAttached && _ammoPatches.Count > 0; }
+        }
+        public bool CanProductionPatch
+        {
+            get { return IsAttached && _productionPatches.Count > 0; }
+        }
+        public bool CanRevealMap
+        {
+            get { return IsAttached && _revealPatches.Count > 0; }
+        }
+        public bool CanRevealStealth
+        {
+            get { return IsAttached && _revealStealthPatches.Count > 0; }
+        }
+        public bool CanUseScope
+        {
+            get { return CanFastBuild || CanAmmoPatch || CanProductionPatch; }
+        }
+        public bool HasAnyGlobalSwitch
+        {
+            get { return CanUseScope || CanRevealMap || CanRevealStealth; }
+        }
+        public bool HasAnyFeature
+        {
+            get { return CanUseUnits || CanUseResources || HasAnyGlobalSwitch; }
+        }
         public bool GlobalSwitchesReady
         {
             get
@@ -682,6 +732,10 @@ namespace ZhCommunityTrainer
                 return IsAttached && _fastBuildPatches.Count > 0 && _ammoPatches.Count > 0 &&
                     _productionPatches.Count > 0 && _revealPatches.Count > 0 && _revealStealthPatches.Count > 0;
             }
+        }
+        public bool AllFeaturesReady
+        {
+            get { return CanUseUnits && CanUseResources && GlobalSwitchesReady; }
         }
 
         public const uint DefaultGrantMoney = 200000000u;
@@ -732,7 +786,7 @@ namespace ZhCommunityTrainer
 
         public bool IsAttached
         {
-            get { return ProcessHandle != IntPtr.Zero && Signatures != null && Signatures.IsReady; }
+            get { return ProcessHandle != IntPtr.Zero && Signatures != null && Signatures.HasAnyResolved; }
         }
 
         private static void DisposeProcessArray(Process[] procs)
@@ -799,7 +853,7 @@ namespace ZhCommunityTrainer
                 {
                     using (Process p = Process.GetProcessById(AttachedPid))
                     {
-                        if (!p.HasExited && Signatures != null && Signatures.IsReady)
+                        if (!p.HasExited && Signatures != null && Signatures.HasAnyResolved)
                         {
                             AttachFailure = AttachFailureReason.None;
                             DetectedUnsupportedExe = null;
@@ -897,7 +951,7 @@ namespace ZhCommunityTrainer
                     byte[] codeBuf = ReadMemoryChunked(hProc, textVa, textSize);
                     SignatureSet sigs = SignatureDefinitions.ResolveFromBuffer(codeBuf, textVa);
                     LastScan = sigs;
-                    if (!sigs.IsReady)
+                    if (!sigs.HasAnyResolved)
                     {
                         NativeMethods.CloseHandle(hProc);
                         AttachFailure = AttachFailureReason.IncompatibleZhExe;
@@ -943,60 +997,101 @@ namespace ZhCommunityTrainer
             _revealPatches.Clear();
             _revealStealthPatches.Clear();
 
-            // Read original instruction bytes for scoped code-cave & shroud trampolines
-            uint dozer1Addr = Signatures.MatchDozerBuild;
-            uint dozer2Addr = Signatures.MatchDozerBuild + 35;
-            uint ammoAddr = Signatures.MatchWeaponAmmo;
-            uint prodAddr = Signatures.MatchProduction + 33;
+            bool hasPlayerList = Signatures.IsResolved(SignatureId.ThePlayerList);
+            bool hasObjectScope = hasPlayerList && Signatures.IsResolved(SignatureId.Obj_GetControllingPlayer);
+
+            uint dozer1Addr = 0, dozer2Addr = 0, ammoAddr = 0, prodAddr = 0;
+            byte[] origDozer1 = null, origDozer2 = null, origAmmo = null, origProd = null;
+            bool fastBuildReady = false;
+            if (hasObjectScope && Signatures.IsResolved(SignatureId.DozerBuild_F3))
+            {
+                dozer1Addr = Signatures.MatchDozerBuild;
+                dozer2Addr = Signatures.MatchDozerBuild + 35;
+                origDozer1 = ReadBytesRaw(ProcessHandle, dozer1Addr, 10);
+                origDozer2 = ReadBytesRaw(ProcessHandle, dozer2Addr, 8);
+                fastBuildReady =
+                    origDozer1 != null && origDozer1[0] == 0xD9 && origDozer1[6] == 0xD8 &&
+                    origDozer2 != null && origDozer2[0] == 0xD8 && origDozer2[4] == 0x8B;
+            }
+
+            bool ammoReady = false;
+            if (hasObjectScope && Signatures.IsResolved(SignatureId.WeaponAmmo_F4))
+            {
+                ammoAddr = Signatures.MatchWeaponAmmo;
+                origAmmo = ReadBytesRaw(ProcessHandle, ammoAddr, 8);
+                ammoReady = origAmmo != null && origAmmo[6] == 0x49 && origAmmo[7] == 0x48;
+            }
+
+            bool prodReady = false;
+            if (hasObjectScope && Signatures.IsResolved(SignatureId.Production_ShiftF))
+            {
+                prodAddr = Signatures.MatchProduction + 33;
+                origProd = ReadBytesRaw(ProcessHandle, prodAddr, 6);
+                prodReady = origProd != null && origProd[0] == 0x0F && origProd[1] == 0x85;
+            }
 
             bool isW3dV2 = Signatures.ShroudW3DVariant == 2;
-            uint flatShroudAddr = Signatures.MatchShroudFlatTerrain + 18;
-            uint w3dFill1Addr = Signatures.MatchShroudW3DRenderCopy + (uint)(isW3dV2 ? 8 : 10);
-            uint w3dFill1bAddr = Signatures.MatchShroudW3DRenderCopy + (uint)(isW3dV2 ? 17 : 19);
-            uint w3dFill2Addr = Signatures.MatchShroudW3DRenderCopy + (uint)(isW3dV2 ? 26 : 28);
-            uint statusCellAddr = Signatures.MatchShroudGetStatus;
-            uint statusWorldAddr = Signatures.MatchShroudGetStatusWorld;
-            uint partStatusAddr = Signatures.MatchShroudPartStatus + 26;
-            uint radarDrawAddr = Signatures.MatchShroudRadarDraw + 14;
-            uint stealthCalcAddr = Signatures.MatchStealthCalcLook + 45;
-            uint stealthRadarAddr = Signatures.MatchStealthRadarRender + 20;
+            uint flatShroudAddr = 0, w3dFill1Addr = 0, w3dFill1bAddr = 0, w3dFill2Addr = 0;
+            uint statusCellAddr = 0, statusWorldAddr = 0, partStatusAddr = 0, radarDrawAddr = 0;
+            byte[] origFlat = null, origW3d1 = null, origW3d1b = null, origW3d2 = null;
+            byte[] origStatusCell = null, origStatusWorld = null, origPartStatus = null, origRadarDraw = null;
+            bool revealReady = false;
+            if (hasPlayerList &&
+                Signatures.IsResolved(SignatureId.Shroud_GetStatus) &&
+                Signatures.IsResolved(SignatureId.Shroud_GetStatusWorld) &&
+                Signatures.IsResolved(SignatureId.Shroud_FlatTerrain) &&
+                Signatures.IsResolved(SignatureId.Shroud_W3DRenderCopy) &&
+                Signatures.IsResolved(SignatureId.Shroud_PartObjStatus) &&
+                Signatures.IsResolved(SignatureId.Shroud_RadarDraw))
+            {
+                flatShroudAddr = Signatures.MatchShroudFlatTerrain + 18;
+                w3dFill1Addr = Signatures.MatchShroudW3DRenderCopy + (uint)(isW3dV2 ? 8 : 10);
+                w3dFill1bAddr = Signatures.MatchShroudW3DRenderCopy + (uint)(isW3dV2 ? 17 : 19);
+                w3dFill2Addr = Signatures.MatchShroudW3DRenderCopy + (uint)(isW3dV2 ? 26 : 28);
+                statusCellAddr = Signatures.MatchShroudGetStatus;
+                statusWorldAddr = Signatures.MatchShroudGetStatusWorld;
+                partStatusAddr = Signatures.MatchShroudPartStatus + 26;
+                radarDrawAddr = Signatures.MatchShroudRadarDraw + 14;
 
-            byte[] origDozer1 = ReadBytesRaw(ProcessHandle, dozer1Addr, 10);
-            byte[] origDozer2 = ReadBytesRaw(ProcessHandle, dozer2Addr, 8);
-            byte[] origAmmo = ReadBytesRaw(ProcessHandle, ammoAddr, 8);
-            byte[] origProd = ReadBytesRaw(ProcessHandle, prodAddr, 6);
+                origFlat = ReadBytesRaw(ProcessHandle, flatShroudAddr, 1);
+                origW3d1 = ReadBytesRaw(ProcessHandle, w3dFill1Addr, 5);
+                origW3d1b = ReadBytesRaw(ProcessHandle, w3dFill1bAddr, 4);
+                origW3d2 = ReadBytesRaw(ProcessHandle, w3dFill2Addr, 5);
+                origStatusCell = ReadBytesRaw(ProcessHandle, statusCellAddr, 5);
+                origStatusWorld = ReadBytesRaw(ProcessHandle, statusWorldAddr, 6);
+                origPartStatus = ReadBytesRaw(ProcessHandle, partStatusAddr, 5);
+                origRadarDraw = ReadBytesRaw(ProcessHandle, radarDrawAddr, 1);
 
-            byte[] origFlat = ReadBytesRaw(ProcessHandle, flatShroudAddr, 1);
-            byte[] origW3d1 = ReadBytesRaw(ProcessHandle, w3dFill1Addr, 5);
-            byte[] origW3d1b = ReadBytesRaw(ProcessHandle, w3dFill1bAddr, 4);
-            byte[] origW3d2 = ReadBytesRaw(ProcessHandle, w3dFill2Addr, 5);
-            byte[] origStatusCell = ReadBytesRaw(ProcessHandle, statusCellAddr, 5);
-            byte[] origStatusWorld = ReadBytesRaw(ProcessHandle, statusWorldAddr, 6);
-            byte[] origPartStatus = ReadBytesRaw(ProcessHandle, partStatusAddr, 5);
-            byte[] origRadarDraw = ReadBytesRaw(ProcessHandle, radarDrawAddr, 1);
-            byte[] origStealthCalc = ReadBytesRaw(ProcessHandle, stealthCalcAddr, 1);
-            byte[] origStealthRadar = ReadBytesRaw(ProcessHandle, stealthRadarAddr, 1);
+                revealReady =
+                    origFlat != null && origFlat[0] == 0x74 &&
+                    origW3d1 != null && origW3d1[0] == 0x74 && origW3d1[1] == 0x10 &&
+                    origW3d1b != null && origW3d1b[0] == 0xC6 && origW3d1b[1] == 0x46 && origW3d1b[2] == 0x35 && origW3d1b[3] == 0x00 &&
+                    origW3d2 != null && origW3d2[0] == 0x8B && origW3d2[1] == 0x46 &&
+                    origStatusCell != null && origStatusCell[0] == 0x57 &&
+                    origStatusWorld != null && origStatusWorld[0] == 0x55 &&
+                    origPartStatus != null && origPartStatus[0] == 0x57 && origPartStatus[1] == 0x8B && origPartStatus[2] == 0x7C && origPartStatus[3] == 0x24 && origPartStatus[4] == 0x10 &&
+                    origRadarDraw != null && origRadarDraw[0] == 0x74 &&
+                    Signatures.MatchShroudW3DRelease > w3dFill2Addr;
+            }
 
-            bool validScoped =
-                origDozer1 != null && origDozer1[0] == 0xD9 && origDozer1[6] == 0xD8 &&
-                origDozer2 != null && origDozer2[0] == 0xD8 && origDozer2[4] == 0x8B &&
-                origAmmo != null && origAmmo[6] == 0x49 && origAmmo[7] == 0x48 &&
-                origProd != null && origProd[0] == 0x0F && origProd[1] == 0x85;
+            if (Signatures.IsResolved(SignatureId.Stealth_CalcLook) &&
+                Signatures.IsResolved(SignatureId.Stealth_RadarRender))
+            {
+                uint stealthCalcAddr = Signatures.MatchStealthCalcLook + 45;
+                uint stealthRadarAddr = Signatures.MatchStealthRadarRender + 20;
+                byte[] origStealthCalc = ReadBytesRaw(ProcessHandle, stealthCalcAddr, 1);
+                byte[] origStealthRadar = ReadBytesRaw(ProcessHandle, stealthRadarAddr, 1);
+                if (origStealthCalc != null && origStealthCalc[0] == 0x04 &&
+                    origStealthRadar != null && origStealthRadar[0] == 0x75)
+                {
+                    // Stealth reveal on 3D map (return STEALTHLOOK_VISIBLE_FRIENDLY=1 instead of INVISIBLE=5) & minimap radar
+                    _revealStealthPatches.Add(new CodePatch("Stealth_CalcLook", stealthCalcAddr, new byte[] { 0x00 }, origStealthCalc));
+                    _revealStealthPatches.Add(new CodePatch("Stealth_RadarRender", stealthRadarAddr, new byte[] { 0xEB }, origStealthRadar));
+                }
+            }
 
-            bool validShroud =
-                origFlat != null && origFlat[0] == 0x74 &&
-                origW3d1 != null && origW3d1[0] == 0x74 && origW3d1[1] == 0x10 &&
-                origW3d1b != null && origW3d1b[0] == 0xC6 && origW3d1b[1] == 0x46 && origW3d1b[2] == 0x35 && origW3d1b[3] == 0x00 &&
-                origW3d2 != null && origW3d2[0] == 0x8B && origW3d2[1] == 0x46 &&
-                origStatusCell != null && origStatusCell[0] == 0x57 &&
-                origStatusWorld != null && origStatusWorld[0] == 0x55 &&
-                origPartStatus != null && origPartStatus[0] == 0x57 && origPartStatus[1] == 0x8B && origPartStatus[2] == 0x7C && origPartStatus[3] == 0x24 && origPartStatus[4] == 0x10 &&
-                origRadarDraw != null && origRadarDraw[0] == 0x74 &&
-                origStealthCalc != null && origStealthCalc[0] == 0x04 &&
-                origStealthRadar != null && origStealthRadar[0] == 0x75 &&
-                Signatures.MatchShroudW3DRelease > w3dFill2Addr;
-
-            if (!validScoped || !validShroud)
+            bool needObjectHelper = fastBuildReady || ammoReady || prodReady;
+            if (!needObjectHelper && !revealReady)
             {
                 return;
             }
@@ -1019,155 +1114,175 @@ namespace ZhCommunityTrainer
             asm.EmitUInt32(_selfOnlyScope ? 1u : 0u);
             asm.Align(16);
 
-            // Helper: Input EAX = Object*, Output ZF = 1 if cheat should apply, ZF = 0 if normal
-            // Clobbers EAX only; preserves EBX/ECX/EDX/ESI/EDI/EBP/ESP
-            asm.Mark("Helper");
-            // cmp dword ptr [_caveBase], 0
-            asm.EmitBytes(0x83, 0x3D);
-            asm.EmitUInt32(_caveBase);
-            asm.EmitByte(0x00);
-            asm.EmitJzShort("RetYes");
+            if (needObjectHelper)
+            {
+                // Helper: Input EAX = Object*, Output ZF = 1 if cheat should apply, ZF = 0 if normal
+                // Clobbers EAX only; preserves EBX/ECX/EDX/ESI/EDI/EBP/ESP
+                asm.Mark("Helper");
+                // cmp dword ptr [_caveBase], 0
+                asm.EmitBytes(0x83, 0x3D);
+                asm.EmitUInt32(_caveBase);
+                asm.EmitByte(0x00);
+                asm.EmitJzShort("RetYes");
 
-            // test eax, eax -> jz RetNo
-            asm.EmitBytes(0x85, 0xC0);
-            asm.EmitJzShort("RetNo");
+                // test eax, eax -> jz RetNo
+                asm.EmitBytes(0x85, 0xC0);
+                asm.EmitJzShort("RetNo");
 
-            // mov eax, [eax + ObjTeamOffset]
-            asm.EmitBytes(0x8B, 0x80);
-            asm.EmitUInt32(Signatures.ObjTeamOffset);
-            asm.EmitBytes(0x85, 0xC0);
-            asm.EmitJzShort("RetNo");
+                // mov eax, [eax + ObjTeamOffset]
+                asm.EmitBytes(0x8B, 0x80);
+                asm.EmitUInt32(Signatures.ObjTeamOffset);
+                asm.EmitBytes(0x85, 0xC0);
+                asm.EmitJzShort("RetNo");
 
-            // mov eax, [eax + TeamProtoOffset]
-            asm.EmitBytes(0x8B, 0x40, Signatures.TeamProtoOffset);
-            asm.EmitBytes(0x85, 0xC0);
-            asm.EmitJzShort("RetNo");
+                // mov eax, [eax + TeamProtoOffset]
+                asm.EmitBytes(0x8B, 0x40, Signatures.TeamProtoOffset);
+                asm.EmitBytes(0x85, 0xC0);
+                asm.EmitJzShort("RetNo");
 
-            // mov eax, [eax + ProtoOwnerOffset]
-            asm.EmitBytes(0x8B, 0x40, Signatures.ProtoOwnerOffset);
-            asm.EmitBytes(0x85, 0xC0);
-            asm.EmitJzShort("RetNo");
+                // mov eax, [eax + ProtoOwnerOffset]
+                asm.EmitBytes(0x8B, 0x40, Signatures.ProtoOwnerOffset);
+                asm.EmitBytes(0x85, 0xC0);
+                asm.EmitJzShort("RetNo");
 
-            // push edx; mov edx, [PtrThePlayerList]; test edx, edx; jz PopNo
-            asm.EmitByte(0x52);
-            asm.EmitBytes(0x8B, 0x15);
-            asm.EmitUInt32(Signatures.PtrThePlayerList);
-            asm.EmitBytes(0x85, 0xD2);
-            asm.EmitJzShort("PopNo");
+                // push edx; mov edx, [PtrThePlayerList]; test edx, edx; jz PopNo
+                asm.EmitByte(0x52);
+                asm.EmitBytes(0x8B, 0x15);
+                asm.EmitUInt32(Signatures.PtrThePlayerList);
+                asm.EmitBytes(0x85, 0xD2);
+                asm.EmitJzShort("PopNo");
 
-            // cmp eax, [edx + 0x0C] ; pop edx ; ret (pop & ret preserve EFLAGS)
-            asm.EmitBytes(0x3B, 0x42, 0x0C);
-            asm.EmitByte(0x5A);
-            asm.EmitByte(0xC3);
+                // cmp eax, [edx + 0x0C] ; pop edx ; ret (pop & ret preserve EFLAGS)
+                asm.EmitBytes(0x3B, 0x42, 0x0C);
+                asm.EmitByte(0x5A);
+                asm.EmitByte(0xC3);
 
-            asm.Mark("RetYes");
-            asm.EmitBytes(0x31, 0xC0, 0xC3); // xor eax, eax; ret (ZF=1)
+                asm.Mark("RetYes");
+                asm.EmitBytes(0x31, 0xC0, 0xC3); // xor eax, eax; ret (ZF=1)
 
-            asm.Mark("RetNo");
-            asm.EmitBytes(0x0C, 0x01, 0xC3); // or al, 1; ret (ZF=0)
+                asm.Mark("RetNo");
+                asm.EmitBytes(0x0C, 0x01, 0xC3); // or al, 1; ret (ZF=0)
 
-            asm.Mark("PopNo");
-            asm.EmitBytes(0x5A, 0x0C, 0x01, 0xC3); // pop edx; or al, 1; ret (ZF=0)
+                asm.Mark("PopNo");
+                asm.EmitBytes(0x5A, 0x0C, 0x01, 0xC3); // pop edx; or al, 1; ret (ZF=0)
+            }
 
-            // HelperIdx: Input EAX = playerIndex, Output ZF = 1 if local player's index
-            asm.Align(16);
-            asm.Mark("HelperIdx");
-            asm.EmitByte(0x52); // push edx
-            asm.EmitBytes(0x8B, 0x15);
-            asm.EmitUInt32(Signatures.PtrThePlayerList);
-            asm.EmitBytes(0x85, 0xD2);
-            asm.EmitJzShort("IdxPopNo");
-            asm.EmitBytes(0x8B, 0x52, 0x0C); // mov edx, [edx + 0x0C] (localPlayer)
-            asm.EmitBytes(0x85, 0xD2);
-            asm.EmitJzShort("IdxPopNo");
-            asm.EmitBytes(0x3B, 0x42, 0x24); // cmp eax, [edx + 0x24] (Player::m_playerIndex)
-            asm.EmitByte(0x5A); // pop edx
-            asm.EmitByte(0xC3);
-            asm.Mark("IdxPopNo");
-            asm.EmitBytes(0x5A, 0x0C, 0x01, 0xC3);
+            if (revealReady)
+            {
+                // HelperIdx: Input EAX = playerIndex, Output ZF = 1 if local player's index
+                asm.Align(16);
+                asm.Mark("HelperIdx");
+                asm.EmitByte(0x52); // push edx
+                asm.EmitBytes(0x8B, 0x15);
+                asm.EmitUInt32(Signatures.PtrThePlayerList);
+                asm.EmitBytes(0x85, 0xD2);
+                asm.EmitJzShort("IdxPopNo");
+                asm.EmitBytes(0x8B, 0x52, 0x0C); // mov edx, [edx + 0x0C] (localPlayer)
+                asm.EmitBytes(0x85, 0xD2);
+                asm.EmitJzShort("IdxPopNo");
+                asm.EmitBytes(0x3B, 0x42, 0x24); // cmp eax, [edx + 0x24] (Player::m_playerIndex)
+                asm.EmitByte(0x5A); // pop edx
+                asm.EmitByte(0xC3);
+                asm.Mark("IdxPopNo");
+                asm.EmitBytes(0x5A, 0x0C, 0x01, 0xC3);
+            }
 
-            // Stub 1: DozerBuild_1 (+0, 10 bytes) -> return to +10
-            asm.Align(16);
-            uint stubDozer1Va = asm.CurrentVa;
-            for (int i = 0; i < 6; i++) asm.EmitByte(origDozer1[i]); // fld [const100]
-            asm.EmitBytes(0x8B, 0xC6); // mov eax, esi (building Object*)
-            asm.EmitCallLabel("Helper");
-            asm.EmitJzShort("Dozer1SkipFdiv");
-            for (int i = 6; i < 10; i++) asm.EmitByte(origDozer1[i]); // fdiv [esp+14h]
-            asm.Mark("Dozer1SkipFdiv");
-            asm.EmitJmpAbs(dozer1Addr + 10);
+            uint stubDozer1Va = 0, stubDozer2Va = 0, stubAmmoVa = 0, stubProdVa = 0;
+            if (fastBuildReady)
+            {
+                // Stub 1: DozerBuild_1 (+0, 10 bytes) -> return to +10
+                asm.Align(16);
+                stubDozer1Va = asm.CurrentVa;
+                for (int i = 0; i < 6; i++) asm.EmitByte(origDozer1[i]); // fld [const100]
+                asm.EmitBytes(0x8B, 0xC6); // mov eax, esi (building Object*)
+                asm.EmitCallLabel("Helper");
+                asm.EmitJzShort("Dozer1SkipFdiv");
+                for (int i = 6; i < 10; i++) asm.EmitByte(origDozer1[i]); // fdiv [esp+14h]
+                asm.Mark("Dozer1SkipFdiv");
+                asm.EmitJmpAbs(dozer1Addr + 10);
 
-            // Stub 2: DozerBuild_2 (+35, 8 bytes) -> return to +43
-            asm.Align(16);
-            uint stubDozer2Va = asm.CurrentVa;
-            asm.EmitBytes(0x8B, 0xC6); // mov eax, esi
-            asm.EmitCallLabel("Helper");
-            asm.EmitJzShort("Dozer2SkipFdiv");
-            for (int i = 0; i < 4; i++) asm.EmitByte(origDozer2[i]); // fdiv [esp+14h]
-            asm.Mark("Dozer2SkipFdiv");
-            for (int i = 4; i < 8; i++) asm.EmitByte(origDozer2[i]); // mov eax, [esp+10h]
-            asm.EmitJmpAbs(dozer2Addr + 8);
+                // Stub 2: DozerBuild_2 (+35, 8 bytes) -> return to +43
+                asm.Align(16);
+                stubDozer2Va = asm.CurrentVa;
+                asm.EmitBytes(0x8B, 0xC6); // mov eax, esi
+                asm.EmitCallLabel("Helper");
+                asm.EmitJzShort("Dozer2SkipFdiv");
+                for (int i = 0; i < 4; i++) asm.EmitByte(origDozer2[i]); // fdiv [esp+14h]
+                asm.Mark("Dozer2SkipFdiv");
+                for (int i = 4; i < 8; i++) asm.EmitByte(origDozer2[i]); // mov eax, [esp+10h]
+                asm.EmitJmpAbs(dozer2Addr + 8);
+            }
 
-            // Stub 3: WeaponAmmo (+0, 8 bytes) -> return to +8
-            asm.Align(16);
-            uint stubAmmoVa = asm.CurrentVa;
-            asm.EmitBytes(0x8B, 0xC7); // mov eax, edi (sourceObj, may be null)
-            asm.EmitCallLabel("Helper");
-            asm.EmitJzShort("AmmoSkipDec");
-            for (int i = 0; i < 8; i++) asm.EmitByte(origAmmo[i]); // mov ecx,[esi+30]; mov eax,[esi+14]; dec ecx; dec eax
-            asm.EmitJmpAbs(ammoAddr + 8);
-            asm.Mark("AmmoSkipDec");
-            for (int i = 0; i < 7; i++) asm.EmitByte(origAmmo[i]); // mov ecx,[esi+30]; mov eax,[esi+14]; dec ecx
-            asm.EmitBytes(0x85, 0xC0); // test eax, eax (set ZF for jne empty-clip check)
-            asm.EmitJmpAbs(ammoAddr + 8);
+            if (ammoReady)
+            {
+                // Stub 3: WeaponAmmo (+0, 8 bytes) -> return to +8
+                asm.Align(16);
+                stubAmmoVa = asm.CurrentVa;
+                asm.EmitBytes(0x8B, 0xC7); // mov eax, edi (sourceObj, may be null)
+                asm.EmitCallLabel("Helper");
+                asm.EmitJzShort("AmmoSkipDec");
+                for (int i = 0; i < 8; i++) asm.EmitByte(origAmmo[i]); // mov ecx,[esi+30]; mov eax,[esi+14]; dec ecx; dec eax
+                asm.EmitJmpAbs(ammoAddr + 8);
+                asm.Mark("AmmoSkipDec");
+                for (int i = 0; i < 7; i++) asm.EmitByte(origAmmo[i]); // mov ecx,[esi+30]; mov eax,[esi+14]; dec ecx
+                asm.EmitBytes(0x85, 0xC0); // test eax, eax (set ZF for jne empty-clip check)
+                asm.EmitJmpAbs(ammoAddr + 8);
+            }
 
-            // Stub 4: Production (+33, 6 bytes: jne origTarget)
-            asm.Align(16);
-            uint stubProdVa = asm.CurrentVa;
-            int prodRelTarget = BitConverter.ToInt32(origProd, 2);
-            uint prodJneTarget = (uint)((int)(prodAddr + 6) + prodRelTarget);
-            asm.EmitJzShort("ProdComplete"); // if test ah, 1 already yielded ZF=1
-            asm.EmitByte(0x50); // push eax
-            asm.EmitBytes(0x8B, 0xC3); // mov eax, ebx (producing structure Object*)
-            asm.EmitCallLabel("Helper");
-            asm.EmitByte(0x58); // pop eax (preserves ZF)
-            asm.EmitJzShort("ProdComplete");
-            asm.EmitJmpAbs(prodJneTarget);
-            asm.Mark("ProdComplete");
-            asm.EmitJmpAbs(prodAddr + 6);
+            if (prodReady)
+            {
+                // Stub 4: Production (+33, 6 bytes: jne origTarget)
+                asm.Align(16);
+                stubProdVa = asm.CurrentVa;
+                int prodRelTarget = BitConverter.ToInt32(origProd, 2);
+                uint prodJneTarget = (uint)((int)(prodAddr + 6) + prodRelTarget);
+                asm.EmitJzShort("ProdComplete"); // if test ah, 1 already yielded ZF=1
+                asm.EmitByte(0x50); // push eax
+                asm.EmitBytes(0x8B, 0xC3); // mov eax, ebx (producing structure Object*)
+                asm.EmitCallLabel("Helper");
+                asm.EmitByte(0x58); // pop eax (preserves ZF)
+                asm.EmitJzShort("ProdComplete");
+                asm.EmitJmpAbs(prodJneTarget);
+                asm.Mark("ProdComplete");
+                asm.EmitJmpAbs(prodAddr + 6);
+            }
 
-            // Stub 5: Shroud_GetStatus (cell x, y) -> returns 0 (CLEAR) for localPlayer only
-            asm.Align(16);
-            uint stubShroudCellVa = asm.CurrentVa;
-            asm.EmitBytes(0x8B, 0x44, 0x24, 0x04); // mov eax, [esp + 4] (playerIndex)
-            asm.EmitCallLabel("HelperIdx");
-            asm.EmitJzShort("CellClear");
-            asm.EmitBytes(origStatusCell);
-            asm.EmitJmpAbs(statusCellAddr + 5);
-            asm.Mark("CellClear");
-            asm.EmitBytes(0x31, 0xC0, 0xC2, 0x0C, 0x00); // xor eax, eax; ret 0x0C
+            uint stubShroudCellVa = 0, stubShroudWorldVa = 0, stubPartStatusVa = 0;
+            if (revealReady)
+            {
+                // Stub 5: Shroud_GetStatus (cell x, y) -> returns 0 (CLEAR) for localPlayer only
+                asm.Align(16);
+                stubShroudCellVa = asm.CurrentVa;
+                asm.EmitBytes(0x8B, 0x44, 0x24, 0x04); // mov eax, [esp + 4] (playerIndex)
+                asm.EmitCallLabel("HelperIdx");
+                asm.EmitJzShort("CellClear");
+                asm.EmitBytes(origStatusCell);
+                asm.EmitJmpAbs(statusCellAddr + 5);
+                asm.Mark("CellClear");
+                asm.EmitBytes(0x31, 0xC0, 0xC2, 0x0C, 0x00); // xor eax, eax; ret 0x0C
 
-            // Stub 6: Shroud_GetStatusWorld (Coord3D*) -> returns 0 (CLEAR) for localPlayer only
-            asm.Align(16);
-            uint stubShroudWorldVa = asm.CurrentVa;
-            asm.EmitBytes(0x8B, 0x44, 0x24, 0x04); // mov eax, [esp + 4] (playerIndex)
-            asm.EmitCallLabel("HelperIdx");
-            asm.EmitJzShort("WorldClear");
-            asm.EmitBytes(origStatusWorld);
-            asm.EmitJmpAbs(statusWorldAddr + 6);
-            asm.Mark("WorldClear");
-            asm.EmitBytes(0x31, 0xC0, 0xC2, 0x08, 0x00); // xor eax, eax; ret 0x08
+                // Stub 6: Shroud_GetStatusWorld (Coord3D*) -> returns 0 (CLEAR) for localPlayer only
+                asm.Align(16);
+                stubShroudWorldVa = asm.CurrentVa;
+                asm.EmitBytes(0x8B, 0x44, 0x24, 0x04); // mov eax, [esp + 4] (playerIndex)
+                asm.EmitCallLabel("HelperIdx");
+                asm.EmitJzShort("WorldClear");
+                asm.EmitBytes(origStatusWorld);
+                asm.EmitJmpAbs(statusWorldAddr + 6);
+                asm.Mark("WorldClear");
+                asm.EmitBytes(0x31, 0xC0, 0xC2, 0x08, 0x00); // xor eax, eax; ret 0x08
 
-            // Stub 7: Shroud_PartObjStatus (PartitionData::getShroudStatus) -> returns 1 (OBJECTSHROUD_CLEAR) for localPlayer only
-            asm.Align(16);
-            uint stubPartStatusVa = asm.CurrentVa;
-            asm.EmitBytes(0x8B, 0x44, 0x24, 0x0C); // mov eax, [esp + 0x0C] (playerIndex)
-            asm.EmitCallLabel("HelperIdx");
-            asm.EmitJzShort("PartStatusClear");
-            asm.EmitBytes(origPartStatus);
-            asm.EmitJmpAbs(partStatusAddr + 5);
-            asm.Mark("PartStatusClear");
-            asm.EmitBytes(0xB8, 0x01, 0x00, 0x00, 0x00, 0x5E, 0x59, 0xC2, 0x04, 0x00); // mov eax, 1; pop esi; pop ecx; ret 4
+                // Stub 7: Shroud_PartObjStatus (PartitionData::getShroudStatus) -> returns 1 (OBJECTSHROUD_CLEAR) for localPlayer only
+                asm.Align(16);
+                stubPartStatusVa = asm.CurrentVa;
+                asm.EmitBytes(0x8B, 0x44, 0x24, 0x0C); // mov eax, [esp + 0x0C] (playerIndex)
+                asm.EmitCallLabel("HelperIdx");
+                asm.EmitJzShort("PartStatusClear");
+                asm.EmitBytes(origPartStatus);
+                asm.EmitJmpAbs(partStatusAddr + 5);
+                asm.Mark("PartStatusClear");
+                asm.EmitBytes(0xB8, 0x01, 0x00, 0x00, 0x00, 0x5E, 0x59, 0xC2, 0x04, 0x00); // mov eax, 1; pop esi; pop ecx; ret 4
+            }
 
             byte[] caveBytes = asm.Build();
             if (!WriteCodeBytes(_caveBase, caveBytes))
@@ -1177,26 +1292,33 @@ namespace ZhCommunityTrainer
                 return;
             }
 
-            _fastBuildPatches.Add(new CodePatch("DozerBuild_1", dozer1Addr, BuildJmpPatch(dozer1Addr, stubDozer1Va, 10), origDozer1));
-            _fastBuildPatches.Add(new CodePatch("DozerBuild_2", dozer2Addr, BuildJmpPatch(dozer2Addr, stubDozer2Va, 8), origDozer2));
-            _ammoPatches.Add(new CodePatch("WeaponAmmo_Dec", ammoAddr, BuildJmpPatch(ammoAddr, stubAmmoVa, 8), origAmmo));
-            _productionPatches.Add(new CodePatch("Production_Jne", prodAddr, BuildJmpPatch(prodAddr, stubProdVa, 6), origProd));
-
-            byte[] fill1ClearPatch = Signatures.ShroudW3DVariant == 2
-                ? new byte[] { 0x90, 0x90, 0xB1, 0xFF, 0x90 }
-                : new byte[] { 0x90, 0x90, 0xB2, 0xFF, 0x90 };
-            _revealPatches.Add(new CodePatch("Shroud_FlatTerrain", flatShroudAddr, new byte[] { 0xEB }, origFlat));
-            _revealPatches.Add(new CodePatch("Shroud_W3DFillClear_1", w3dFill1Addr, fill1ClearPatch, origW3d1));
-            _revealPatches.Add(new CodePatch("Shroud_W3DFillClear_1b", w3dFill1bAddr, new byte[] { 0x90, 0x90, 0x90, 0x90 }, origW3d1b));
-            _revealPatches.Add(new CodePatch("Shroud_W3DFillClear_2", w3dFill2Addr, BuildJmpPatch(w3dFill2Addr, Signatures.MatchShroudW3DRelease, 5), origW3d2));
-            _revealPatches.Add(new CodePatch("Shroud_RadarDraw", radarDrawAddr, new byte[] { 0xEB }, origRadarDraw));
-            _revealPatches.Add(new CodePatch("Shroud_GetStatus", statusCellAddr, BuildJmpPatch(statusCellAddr, stubShroudCellVa, 5), origStatusCell));
-            _revealPatches.Add(new CodePatch("Shroud_GetStatusWorld", statusWorldAddr, BuildJmpPatch(statusWorldAddr, stubShroudWorldVa, 6), origStatusWorld));
-            _revealPatches.Add(new CodePatch("Shroud_PartObjStatus", partStatusAddr, BuildJmpPatch(partStatusAddr, stubPartStatusVa, 5), origPartStatus));
-
-            // Stealth reveal on 3D map (return STEALTHLOOK_VISIBLE_FRIENDLY=1 instead of INVISIBLE=5) & minimap radar
-            _revealStealthPatches.Add(new CodePatch("Stealth_CalcLook", stealthCalcAddr, new byte[] { 0x00 }, origStealthCalc));
-            _revealStealthPatches.Add(new CodePatch("Stealth_RadarRender", stealthRadarAddr, new byte[] { 0xEB }, origStealthRadar));
+            if (fastBuildReady)
+            {
+                _fastBuildPatches.Add(new CodePatch("DozerBuild_1", dozer1Addr, BuildJmpPatch(dozer1Addr, stubDozer1Va, 10), origDozer1));
+                _fastBuildPatches.Add(new CodePatch("DozerBuild_2", dozer2Addr, BuildJmpPatch(dozer2Addr, stubDozer2Va, 8), origDozer2));
+            }
+            if (ammoReady)
+            {
+                _ammoPatches.Add(new CodePatch("WeaponAmmo_Dec", ammoAddr, BuildJmpPatch(ammoAddr, stubAmmoVa, 8), origAmmo));
+            }
+            if (prodReady)
+            {
+                _productionPatches.Add(new CodePatch("Production_Jne", prodAddr, BuildJmpPatch(prodAddr, stubProdVa, 6), origProd));
+            }
+            if (revealReady)
+            {
+                byte[] fill1ClearPatch = Signatures.ShroudW3DVariant == 2
+                    ? new byte[] { 0x90, 0x90, 0xB1, 0xFF, 0x90 }
+                    : new byte[] { 0x90, 0x90, 0xB2, 0xFF, 0x90 };
+                _revealPatches.Add(new CodePatch("Shroud_FlatTerrain", flatShroudAddr, new byte[] { 0xEB }, origFlat));
+                _revealPatches.Add(new CodePatch("Shroud_W3DFillClear_1", w3dFill1Addr, fill1ClearPatch, origW3d1));
+                _revealPatches.Add(new CodePatch("Shroud_W3DFillClear_1b", w3dFill1bAddr, new byte[] { 0x90, 0x90, 0x90, 0x90 }, origW3d1b));
+                _revealPatches.Add(new CodePatch("Shroud_W3DFillClear_2", w3dFill2Addr, BuildJmpPatch(w3dFill2Addr, Signatures.MatchShroudW3DRelease, 5), origW3d2));
+                _revealPatches.Add(new CodePatch("Shroud_RadarDraw", radarDrawAddr, new byte[] { 0xEB }, origRadarDraw));
+                _revealPatches.Add(new CodePatch("Shroud_GetStatus", statusCellAddr, BuildJmpPatch(statusCellAddr, stubShroudCellVa, 5), origStatusCell));
+                _revealPatches.Add(new CodePatch("Shroud_GetStatusWorld", statusWorldAddr, BuildJmpPatch(statusWorldAddr, stubShroudWorldVa, 6), origStatusWorld));
+                _revealPatches.Add(new CodePatch("Shroud_PartObjStatus", partStatusAddr, BuildJmpPatch(partStatusAddr, stubPartStatusVa, 5), origPartStatus));
+            }
         }
 
         private static byte[] BuildJmpPatch(uint srcVa, uint dstVa, int totalLen)
@@ -1316,7 +1438,7 @@ namespace ZhCommunityTrainer
         public bool TryGetLocalPlayer(out uint localPlayer)
         {
             localPlayer = 0;
-            if (!IsAttached) return false;
+            if (!CanUseResources) return false;
             uint playerList;
             if (!TryReadUInt32(Signatures.PtrThePlayerList, out playerList) || !IsValidUserPtr(playerList))
             {
@@ -1359,7 +1481,7 @@ namespace ZhCommunityTrainer
         public List<uint> GetSelectedObjects()
         {
             List<uint> result = new List<uint>();
-            if (!IsAttached) return result;
+            if (!CanUseUnits) return result;
 
             uint inGameUI;
             if (!TryReadUInt32(Signatures.PtrTheInGameUI, out inGameUI) || !IsValidUserPtr(inGameUI))
@@ -3464,11 +3586,12 @@ namespace ZhCommunityTrainer
             _timer.Interval = attached ? 100 :
                 _backend.AttachFailure == GameTrainerBackend.AttachFailureReason.IncompatibleZhExe ? 1800 : 400;
             string summary = AobDetailsForm.Summary(_backend);
-            bool reportChanged = summary != _aobSummary;
+            AobCompatLevel level = AobDetailsForm.GetLevel(_backend);
+            bool reportChanged = summary != _aobSummary || level != _aobLevel;
             if (reportChanged)
             {
                 _aobSummary = summary;
-                _aobIssue = AobDetailsForm.HasIssue(_backend);
+                _aobLevel = level;
                 _aobButton.Invalidate();
                 _statusCard.Invalidate();
             }
@@ -3556,24 +3679,24 @@ namespace ZhCommunityTrainer
 
             if (IsKeyRising(VK_F1) && _cardUnit.Enabled) TriggerF1();
             if (IsKeyRising(VK_F2) && _cardUnit.Enabled) TriggerF2();
-            if (IsKeyRising(VK_F3) && _cardGlobal.Enabled) ToggleFastBuild();
-            if (IsKeyRising(VK_F4) && _cardGlobal.Enabled) ToggleAmmoPatch();
+            if (IsKeyRising(VK_F3) && _rowFastBuild.Enabled) ToggleFastBuild();
+            if (IsKeyRising(VK_F4) && _rowInfAmmo.Enabled) ToggleAmmoPatch();
             if (IsKeyRising(VK_F5) && _cardGen.Enabled) TriggerF5();
-            if (IsKeyRising(VK_F6) && _cardGlobal.Enabled) ToggleRevealMap();
-            if (IsKeyRising(VK_F7) && _cardGlobal.Enabled) ToggleRevealStealth();
+            if (IsKeyRising(VK_F6) && _rowRevealMap.Enabled) ToggleRevealMap();
+            if (IsKeyRising(VK_F7) && _rowRevealStealth.Enabled) ToggleRevealStealth();
 
             bool fRising = IsKeyRising(VK_F);
             bool sRising = IsKeyRising(VK_S);
             bool mRising = IsKeyRising(VK_M);
-            if (shiftDown && fRising && _cardGlobal.Enabled)
+            if (shiftDown && fRising && _rowFastProd.Enabled)
             {
                 SetProductionState(true);
             }
-            else if (shiftDown && sRising && _cardGlobal.Enabled)
+            else if (shiftDown && sRising && _rowFastProd.Enabled)
             {
                 SetProductionState(false);
             }
-            if (shiftDown && mRising && _cardGlobal.Enabled)
+            if (shiftDown && mRising && _segScope.Enabled)
             {
                 _segScope.SelectedIndex = (_segScope.SelectedIndex == 0) ? 1 : 0;
                 bool selfOnly = (_segScope.SelectedIndex == 0);
@@ -3583,35 +3706,41 @@ namespace ZhCommunityTrainer
                 _sound.PlayEnable();
             }
 
-            if (!_cardUnit.Enabled || !_chkSubHotkeys.Checked) return;
+            if (!_chkSubHotkeys.Checked) return;
 
-            if (IsKeyRising(VK_OEM_4))
+            if (_cardUnit.Enabled)
             {
-                TriggerSingleUnit(true, false, false, "[", UiText.ChipGodMode);
+                if (IsKeyRising(VK_OEM_4))
+                {
+                    TriggerSingleUnit(true, false, false, "[", UiText.ChipGodMode);
+                }
+                if (IsKeyRising(VK_OEM_5))
+                {
+                    TriggerSingleUnit(false, true, false, "\\", UiText.ChipInfAmmo);
+                }
+                if (IsKeyRising(VK_P))
+                {
+                    TriggerSingleUnit(false, false, true, "P", UiText.ChipFastRankDesc);
+                }
             }
-            if (IsKeyRising(VK_OEM_5))
+            if (_cardGen.Enabled)
             {
-                TriggerSingleUnit(false, true, false, "\\", UiText.ChipInfAmmo);
-            }
-            if (IsKeyRising(VK_P))
-            {
-                TriggerSingleUnit(false, false, true, "P", UiText.ChipFastRankDesc);
-            }
-            if (IsKeyRising(VK_OEM_1))
-            {
-                TriggerAddMoney();
-            }
-            if (IsKeyRising(VK_OEM_7))
-            {
-                ToggleLockEnergy();
-            }
-            if (IsKeyRising(VK_OEM_COMMA))
-            {
-                TriggerFiveStar();
-            }
-            if (IsKeyRising(VK_OEM_PERIOD))
-            {
-                TriggerGeneralPoints();
+                if (IsKeyRising(VK_OEM_1))
+                {
+                    TriggerAddMoney();
+                }
+                if (IsKeyRising(VK_OEM_7))
+                {
+                    ToggleLockEnergy();
+                }
+                if (IsKeyRising(VK_OEM_COMMA))
+                {
+                    TriggerFiveStar();
+                }
+                if (IsKeyRising(VK_OEM_PERIOD))
+                {
+                    TriggerGeneralPoints();
+                }
             }
         }
 
@@ -3620,7 +3749,7 @@ namespace ZhCommunityTrainer
             if (!_backend.IsAttached) return detached;
             return _backend.GlobalSwitchesReady
                 ? LabelFor("未能切换该功能，请检查游戏状态。", "Could not apply the change. Check the game state.")
-                : LabelFor("全局开关未就绪，请点击右下角 AOB 查看详情。", "Switches unavailable. Click AOB for details.");
+                : LabelFor("该功能在当前版本不可用，请点击右下角 AOB 查看详情。", "This feature is unavailable on the current build. Click AOB for details.");
         }
 
         private void ToggleFastBuild()

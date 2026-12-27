@@ -7,6 +7,8 @@ using System.Windows.Forms;
 
 namespace ZhCommunityTrainer
 {
+    internal enum AobCompatLevel { Waiting, Ready, Partial, Incompatible }
+
     internal sealed class AobDetailsForm : Form
     {
         private const int Total = (int)SignatureId.Count;
@@ -33,7 +35,7 @@ namespace ZhCommunityTrainer
         private const string CopyOk = "Details copied.", CopyFailed = "Clipboard busy. Please try again.";
         private const string Feature = "Feature", Id = "Signature", Status = "Result";
         private const string Waiting = "AOB waiting", Unsupported = "AOB unsupported", Unreadable = "AOB unavailable";
-        private const string NotReady = " · {0} failed", NotAttached = " not attached", Limited = " limited", Ready = " ready";
+        private const string NotReady = " · {0} failed", NotAttached = " not attached", Limited = " partial", Ready = " ready";
         private const string Shortcuts = "Ctrl+C   Copy      ·      Esc   Close";
         private static readonly string[] ResultNames = { "Not scanned", "Missing", "Multiple hits", "Bad layout", "Passed" };
         private static readonly string[] Features = {
@@ -49,7 +51,7 @@ namespace ZhCommunityTrainer
         private const string CopyOk = "已复制检查结果", CopyFailed = "剪贴板忙，请重试";
         private const string Feature = "关联功能", Id = "特征码名称", Status = "检查结果";
         private const string Waiting = "AOB 等待附加", Unsupported = "AOB 不支持原版", Unreadable = "AOB 未能检查";
-        private const string NotReady = " · {0} 项异常", NotAttached = " 未附加", Limited = " 开关不可用", Ready = " 就绪";
+        private const string NotReady = " · {0} 项异常", NotAttached = " 未附加", Limited = " 部分受限", Ready = " 就绪";
         private const string Shortcuts = "Ctrl+C   复制      ·      Esc   关闭";
         private static readonly string[] ResultNames = { "未扫描", "未匹配", "多处匹配", "结构不符", "通过" };
         private static readonly string[] Features = {
@@ -60,6 +62,21 @@ namespace ZhCommunityTrainer
             "F7   隐形单位显示", "F7   小地图隐形单位", "单位归属与生效对象"
         };
 #endif
+
+        public static AobCompatLevel GetLevel(GameTrainerBackend backend)
+        {
+            SignatureSet scan = backend.LastScan;
+            if (scan == null)
+            {
+                if (backend.AttachFailure == GameTrainerBackend.AttachFailureReason.OriginalExeDetected ||
+                    backend.AttachFailure == GameTrainerBackend.AttachFailureReason.IncompatibleZhExe)
+                    return AobCompatLevel.Incompatible;
+                return AobCompatLevel.Waiting;
+            }
+            if (!backend.IsAttached || scan.ResolvedCount == 0) return AobCompatLevel.Incompatible;
+            if (!scan.IsReady || !backend.AllFeaturesReady) return AobCompatLevel.Partial;
+            return AobCompatLevel.Ready;
+        }
 
         public static string Summary(GameTrainerBackend backend)
         {
@@ -72,15 +89,14 @@ namespace ZhCommunityTrainer
             }
 
             string result = !scan.IsReady ? string.Format(NotReady, Total - scan.ResolvedCount) : !backend.IsAttached ? NotAttached :
-                !backend.GlobalSwitchesReady ? Limited : Ready;
+                !backend.AllFeaturesReady ? Limited : Ready;
             return "AOB " + scan.ResolvedCount + "/" + Total + result;
         }
 
         public static bool HasIssue(GameTrainerBackend backend)
         {
-            return backend.LastScan != null ? !backend.GlobalSwitchesReady :
-                backend.AttachFailure == GameTrainerBackend.AttachFailureReason.OriginalExeDetected ||
-                backend.AttachFailure == GameTrainerBackend.AttachFailureReason.IncompatibleZhExe;
+            AobCompatLevel level = GetLevel(backend);
+            return level == AobCompatLevel.Partial || level == AobCompatLevel.Incompatible;
         }
 
         private string GetHint()
@@ -89,17 +105,19 @@ namespace ZhCommunityTrainer
             if (_summary == Waiting) return "Start the community edition of generalszh.exe to run all checks automatically.";
             if (_summary == Unsupported) return "The original game is unsupported. Start TheSuperHackers community edition.";
             if (_summary == Unreadable) return "The game could not be read. No signature results are available.";
-            if (!_backend.LastScan.IsReady) return "Highlighted checks failed. The game build may have changed. The trainer is not attached.";
+            if (_backend.LastScan.ResolvedCount == 0) return "No signatures matched. This build is unsupported and could not be attached.";
+            if (!_backend.LastScan.IsReady) return "Partial compatibility: highlighted features are disabled; others remain active.";
             if (!_backend.IsAttached) return "All signatures matched, but the trainer could not attach to the game.";
-            if (!_backend.GlobalSwitchesReady) return "All signatures matched, but the global switches could not be initialized.";
+            if (!_backend.AllFeaturesReady) return "All signatures matched, but some feature checks failed and were disabled.";
             return "The trainer is attached to generalszh.exe. All required signatures passed.";
 #else
             if (_summary == Waiting) return "启动 TheSuperHackers 社区版 generalszh.exe 后，将自动检查全部点位。";
             if (_summary == Unsupported) return "检测到原版，未执行检查。请启动 TheSuperHackers 开源社区版 generalszh.exe。";
             if (_summary == Unreadable) return "无法读取游戏，未完成扫描。此时无法判断特征码是否失效。";
-            if (!_backend.LastScan.IsReady) return "标红的点位未通过检查，可能与社区版更新有关。当前未附加到游戏。";
+            if (_backend.LastScan.ResolvedCount == 0) return "全部点位均未匹配，当前版本不受支持，未能附加到游戏。";
+            if (!_backend.LastScan.IsReady) return "部分兼容：标红点位对应的功能已自动禁用，其余已匹配功能仍可使用。";
             if (!_backend.IsAttached) return "所有点位均已匹配，但未能附加到游戏。";
-            if (!_backend.GlobalSwitchesReady) return "所有点位均已匹配，但全局开关初始化失败。";
+            if (!_backend.AllFeaturesReady) return "所有点位均已匹配，但部分功能校验未通过并已禁用。";
             return "已附加到 generalszh.exe，所有点位均已通过检查。";
 #endif
         }
@@ -164,6 +182,7 @@ namespace ZhCommunityTrainer
         private void RefreshReport()
         {
             string summary = Summary(_backend);
+            AobCompatLevel level = GetLevel(_backend);
             bool changed = _summary != summary;
             _summary = summary;
             SignatureSet scan = _backend.LastScan;
@@ -175,7 +194,7 @@ namespace ZhCommunityTrainer
             }
             if (!changed) return;
             _hint = GetHint();
-            _tone = HasIssue(_backend) ? _pal.RedText : _backend.IsAttached ? _pal.GreenText : _pal.AmberText;
+            _tone = level == AobCompatLevel.Incompatible ? _pal.RedText : level == AobCompatLevel.Ready ? _pal.GreenText : _pal.AmberText;
             _copyMessage = null;
             _rows.Invalidate();
             Invalidate();
